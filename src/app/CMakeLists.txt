@@ -49,8 +49,6 @@ if(Git_FOUND)
         set(CIMPLENOTE_GIT_SHA "unknown")
     endif()
 endif()
-# Throwaway: force the embedded SHA to unknown.
-set(CIMPLENOTE_GIT_SHA "unknown")
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cimplenote_build_id.h.in"
     "${CMAKE_CURRENT_BINARY_DIR}/cimplenote_build_id.h"
