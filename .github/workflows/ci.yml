@@ -60,7 +60,7 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${font_dir}/nolatin.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
           # Linux offscreen uses fontconfig, which ignores QT_QPA_FONTDIR when
           # the system cache already has a family. Pin the config to this dir
@@ -183,7 +183,7 @@ jobs:
           }
           $fontDir = Join-Path $env:RUNNER_TEMP "cimplenote-fonts"
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-          Copy-Item $font (Join-Path $fontDir "arial.ttf") -Force
+          Copy-Item "$env:GITHUB_WORKSPACE\ci\fixtures\nolatin\nolatin.ttf" (Join-Path $fontDir "nolatin.ttf") -Force
           "QT_QPA_FONTDIR=$fontDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "QT_ASSUME_STDERR_HAS_CONSOLE=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
@@ -388,7 +388,23 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           cmake --preset macos-release
           cmake --build --preset macos-release
-          ctest --preset macos-release --output-on-failure --verbose
+          # Core Text ignores QT_QPA_FONTDIR. Point it at a no-Latin face anyway,
+          # and deny reads of the system font files so the default font cannot
+          # fall back to a Latin face.
+          nolatin_dir="${RUNNER_TEMP}/cimplenote-nolatin"
+          mkdir -p "${nolatin_dir}"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${nolatin_dir}/nolatin.ttf"
+          export QT_QPA_FONTDIR="${nolatin_dir}"
+          sb="${RUNNER_TEMP}/cimplenote-nofonts.sb"
+          printf '%s\n' \
+            '(version 1)' \
+            '(allow default)' \
+            '(deny file-read*' \
+            '    (regex "^/System/Library/Fonts")' \
+            '    (regex "^/Library/Fonts")' \
+            ')' \
+            > "${sb}"
+          sandbox-exec -f "${sb}" ctest --preset macos-release --output-on-failure --verbose
           app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
           if [ -z "${app}" ] || [ ! -x "${app}" ]; then
@@ -554,7 +570,7 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${font_dir}/nolatin.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
           font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
           mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"

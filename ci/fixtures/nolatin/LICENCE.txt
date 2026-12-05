@@ -1,0 +1,5 @@
+These TrueType files are generated test fixtures for a throwaway CI run.
+The outlines are an empty .notdef and a rectangle. They are not derived
+from a copyrighted font. No copyright is claimed.
+
+nolatin.ttf maps U+4E00 only. Latin code points are absent, so the app default font has no U+0043.
