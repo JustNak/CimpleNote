@@ -1,9 +1,14 @@
+#include "cimplenote_build_id.h"
 #include "MainWindow.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QString>
 #include <QtWidgets/qtestsupport_widgets.h>
+
+#include <cstdio>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -17,10 +22,11 @@
 
 namespace {
 
-bool argumentIsSmoke(const QStringList &arguments)
+bool argumentIs(const QStringList &arguments, const char *flag)
 {
+    const QString needle = QString::fromLatin1(flag);
     for (const QString &argument : arguments) {
-        if (argument == QLatin1String("--smoke")) {
+        if (argument == needle) {
             return true;
         }
     }
@@ -51,6 +57,18 @@ bool writeStdoutLine(const QString &line)
 #endif
 }
 
+int runVersion()
+{
+    const QString line = QStringLiteral("CimpleNote ")
+        + QLatin1String(qVersion())
+        + QStringLiteral(" git ")
+        + QStringLiteral(CIMPLENOTE_GIT_SHA);
+    if (!writeStdoutLine(line)) {
+        return 1;
+    }
+    return 0;
+}
+
 int runSmoke(MainWindow &window)
 {
     if (!QTest::qWaitForWindowExposed(&window, 10000)) {
@@ -63,6 +81,9 @@ int runSmoke(MainWindow &window)
     if (!writeStdoutLine(line)) {
         return 1;
     }
+    const QByteArray platform = QGuiApplication::platformName().toUtf8();
+    std::fprintf(stderr, "platformName=%s\n", platform.constData());
+    std::fflush(stderr);
     return 0;
 }
 
@@ -70,8 +91,16 @@ int runSmoke(MainWindow &window)
 
 int main(int argc, char *argv[])
 {
+    // --version must not open a platform plugin or need a display.
+    for (int index = 1; index < argc; ++index) {
+        if (qstrcmp(argv[index], "--version") == 0) {
+            QCoreApplication application(argc, argv);
+            return runVersion();
+        }
+    }
     QApplication application(argc, argv);
-    const bool smoke = argumentIsSmoke(application.arguments());
+    const QStringList arguments = application.arguments();
+    const bool smoke = argumentIs(arguments, "--smoke");
     MainWindow window;
     window.show();
     if (smoke) {

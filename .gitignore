@@ -1,6 +1,7 @@
 /build/
 /artifacts/
 /.qt/
+/verify-out/
 aqtinstall.log
 CMakeUserPresets.json
 *.user

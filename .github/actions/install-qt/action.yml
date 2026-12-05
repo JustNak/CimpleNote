@@ -1,0 +1,99 @@
+name: Install Qt
+description: Restore the pinned Qt kit from cache, or install it with aqt and save the cache.
+inputs:
+  cache-key:
+    description: Exact actions/cache key for this kit.
+    required: true
+  host:
+    description: aqt host (linux, mac, or windows).
+    required: true
+  arch:
+    description: aqt target architecture (linux_gcc_64, clang_64, or win64_msvc2022_64).
+    required: true
+  archives:
+    description: Space-separated aqt archives, for example "qtbase icu".
+    required: true
+  marker:
+    description: Qt6Config.cmake path relative to the Qt version directory.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore Qt cache
+      id: qt-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ github.workspace }}/.qt
+        key: ${{ inputs.cache-key }}
+
+    - name: Install Qt
+      if: steps.qt-cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        AQT_HOST: ${{ inputs.host }}
+        AQT_ARCH: ${{ inputs.arch }}
+        AQT_ARCHIVES: ${{ inputs.archives }}
+        AQT_MARKER: ${{ inputs.marker }}
+      run: |
+        set -euxo pipefail
+        python3 -m pip install --user --break-system-packages \
+          "aqtinstall @ git+${AQT_GIT}@${AQT_REF}"
+        python3 -m aqt version
+        staging="${RUNNER_TEMP}/qt-staging"
+        rm -rf "${staging}"
+        read -r -a archive_args <<< "${AQT_ARCHIVES}"
+        ok=0
+        for attempt in 1 2 3; do
+          if python3 -m aqt install-qt "${AQT_HOST}" desktop "${QT_VERSION}" "${AQT_ARCH}" \
+            --archives "${archive_args[@]}" \
+            --base https://download.qt.io \
+            --outputdir "${staging}"; then
+            ok=1
+            break
+          fi
+          echo "aqt install attempt ${attempt} failed"
+          rm -rf "${staging}"
+          sleep $((attempt * 5))
+        done
+        test "${ok}" -eq 1
+        test -f "${staging}/${QT_VERSION}/${AQT_MARKER}"
+        rm -rf "${GITHUB_WORKSPACE}/.qt"
+        mv "${staging}" "${GITHUB_WORKSPACE}/.qt"
+
+    - name: Install Qt
+      if: steps.qt-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        AQT_HOST: ${{ inputs.host }}
+        AQT_ARCH: ${{ inputs.arch }}
+        AQT_ARCHIVES: ${{ inputs.archives }}
+        AQT_MARKER: ${{ inputs.marker }}
+      run: |
+        python -m pip install --user --break-system-packages "aqtinstall @ git+$env:AQT_GIT@$env:AQT_REF"
+        python -m aqt version
+        $staging = Join-Path $env:RUNNER_TEMP "qt-staging"
+        $archives = $env:AQT_ARCHIVES -split '\s+'
+        $ok = $false
+        foreach ($attempt in 1..3) {
+          if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+          python -m aqt install-qt $env:AQT_HOST desktop $env:QT_VERSION $env:AQT_ARCH `
+            --archives $archives `
+            --base https://download.qt.io `
+            --outputdir $staging
+          if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+          Write-Host "aqt install attempt $attempt failed"
+          Start-Sleep -Seconds (5 * $attempt)
+        }
+        if (-not $ok) { exit 1 }
+        $marker = Join-Path $staging "$env:QT_VERSION\$($env:AQT_MARKER -replace '/','\')"
+        if (-not (Test-Path $marker)) { Write-Error "Qt6Config.cmake missing at $marker"; exit 1 }
+        if (Test-Path "$env:GITHUB_WORKSPACE\.qt") { Remove-Item -Recurse -Force "$env:GITHUB_WORKSPACE\.qt" }
+        Move-Item $staging "$env:GITHUB_WORKSPACE\.qt"
+
+    - name: Save Qt cache
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ github.workspace }}/.qt
+        key: ${{ inputs.cache-key }}
