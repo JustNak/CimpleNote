@@ -16,7 +16,7 @@ jobs:
   linux:
     name: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -153,7 +153,7 @@ jobs:
   windows:
     name: windows
     runs-on: windows-2022
-    timeout-minutes: 1
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -311,7 +311,7 @@ jobs:
   macos:
     name: macos
     runs-on: macos-15
-    timeout-minutes: 1
+    timeout-minutes: 45
     # cocoa QScreen::grabWindow on this runner captured a caret and a title
     # edge and no glyphs (run 47474489811, artifact macos-screen-grab).
     # The offscreen platform composites the widget backing store, which is
@@ -466,7 +466,7 @@ jobs:
   sanitizers:
     name: sanitizers
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 45
     env:
       QT_QPA_PLATFORM: offscreen
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
