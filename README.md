@@ -1,0 +1,74 @@
+# CimpleNote
+
+A minimal plain-text note editor. C++20 and Qt 6.12.1 Widgets.
+
+## Build from source
+
+Requirements: CMake 3.25 or newer, a C++20 compiler, and Qt 6.12.1
+(modules Core, Gui, Widgets, and Test).
+
+`CMAKE_PREFIX_PATH` must point at the Qt kit prefix, the directory that
+contains `lib/cmake/Qt6`. Configure with `CMakePresets.json`. The presets
+use the Unix Makefiles generator on Linux and macOS, and Visual Studio 17
+2022 on Windows.
+
+Install Qt from the official mirror with aqtinstall pinned to commit
+`4c759852b1108cc801d8e24979136b895b5155d4`. PyPI aqtinstall 3.3.0 is the
+latest release and does not understand the Qt 6.11+ Windows repository
+layout. That commit is the pin CI uses.
+
+```sh
+python3 -m pip install --user \
+  'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+```
+
+Linux (the `icu` archive is the ICU build shipped inside the Qt package):
+
+```sh
+python3 -m aqt install-qt linux desktop 6.12.1 linux_gcc_64 \
+  --archives qtbase icu --base https://download.qt.io --outputdir "$HOME/Qt"
+export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/gcc_64"
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+ctest --preset linux-debug
+./build/linux-debug/src/app/CimpleNote
+```
+
+The `linux-debug` test preset sets `QT_QPA_PLATFORM=offscreen`.
+
+macOS (Apple Clang, Release):
+
+```sh
+python3 -m aqt install-qt mac desktop 6.12.1 clang_64 \
+  --archives qtbase --base https://download.qt.io --outputdir "$HOME/Qt"
+export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/macos"
+cmake --preset macos-release
+cmake --build --preset macos-release
+ctest --preset macos-release
+./build/macos-release/src/app/CimpleNote
+```
+
+Windows (MSVC 2022, Release), from a Visual Studio developer prompt:
+
+```bat
+python -m aqt install-qt windows desktop 6.12.1 win64_msvc2022_64 --archives qtbase --base https://download.qt.io --outputdir %USERPROFILE%\Qt
+set CMAKE_PREFIX_PATH=%USERPROFILE%\Qt\6.12.1\msvc2022_64
+cmake --preset windows-release
+cmake --build --preset windows-release
+ctest --preset windows-release
+build\windows-release\Release\CimpleNote.exe
+```
+
+Sanitizers on Linux (Clang 18, plus the compiler-rt package that provides
+the sanitizer runtime). The test preset sets `QT_QPA_PLATFORM=offscreen`
+and `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`. If Clang picks a GCC
+install that has no libstdc++, pass
+`--gcc-install-dir` from `g++ -print-file-name=libstdc++.so`.
+
+```sh
+export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/gcc_64"
+cmake --preset linux-sanitizers
+cmake --build --preset linux-sanitizers
+ctest --preset linux-sanitizers
+./build/linux-sanitizers/src/app/CimpleNote
+```

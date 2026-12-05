@@ -1,0 +1,590 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: 6.12.1
+  AQT_GIT: https://github.com/miurahr/aqtinstall.git
+  AQT_REF: 4c759852b1108cc801d8e24979136b895b5155d4
+  CIMPLENOTE_ARTIFACT_DIR: ${{ github.workspace }}/artifacts
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GCC and Qt platform packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            g++ \
+            cmake \
+            libgl1-mesa-dev \
+            libxkbcommon-dev \
+            libxcb-cursor0 \
+            libfontconfig1 \
+            libegl1
+          g++ --version
+          cmake --version
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          python3 -m pip install --user --break-system-packages \
+            "aqtinstall @ git+${AQT_GIT}@${AQT_REF}"
+          python3 -m aqt version
+          staging="${RUNNER_TEMP}/qt-staging"
+          rm -rf "${staging}"
+          ok=0
+          for attempt in 1 2 3; do
+            if python3 -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 \
+              --archives qtbase icu \
+              --base https://download.qt.io \
+              --outputdir "${staging}"; then
+              ok=1
+              break
+            fi
+            echo "aqt install attempt ${attempt} failed"
+            rm -rf "${staging}"
+            sleep $((attempt * 5))
+          done
+          test "${ok}" -eq 1
+          test -f "${staging}/${QT_VERSION}/gcc_64/lib/cmake/Qt6/Qt6Config.cmake"
+          rm -rf "${GITHUB_WORKSPACE}/.qt"
+          mv "${staging}" "${GITHUB_WORKSPACE}/.qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+
+      - name: Configure, build, and test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euxo pipefail
+          prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/gcc_64"
+          test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
+          export CMAKE_PREFIX_PATH="${prefix}"
+          export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+          cmake --preset linux-debug
+          cmake --build --preset linux-debug
+          ctest --preset linux-debug --output-on-failure --verbose
+          app="$(find "${GITHUB_WORKSPACE}/build/linux-debug" -type f -name CimpleNote -executable | head -n 1)"
+          tst="$(find "${GITHUB_WORKSPACE}/build/linux-debug" -type f -name tst_smoke -executable | head -n 1)"
+          test -n "${app}"
+          test -n "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$(timeout 30s "${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
+          mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
+          {
+            echo "=== ldd ${app} ==="
+            ldd "${app}"
+            echo
+            echo "=== ldd ${tst} ==="
+            ldd "${tst}"
+          } | tee "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Core\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Gui\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Widgets\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Test\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          if grep -q 'not a dynamic executable' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"; then
+            echo "CimpleNote is not dynamically linked"
+            exit 1
+          fi
+          test -s "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke.png"
+
+      - name: Upload grab and linkage
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-grab-and-linkage
+          path: |
+            ${{ github.workspace }}/artifacts/tst_smoke.png
+            ${{ github.workspace }}/artifacts/linkage.txt
+          if-no-files-found: error
+
+  windows:
+    name: windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtbase-aqt-${{ env.AQT_REF }}
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --user --break-system-packages "aqtinstall @ git+$env:AQT_GIT@$env:AQT_REF"
+          python -m aqt version
+          $staging = Join-Path $env:RUNNER_TEMP "qt-staging"
+          $ok = $false
+          foreach ($attempt in 1..3) {
+            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+            python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 `
+              --archives qtbase `
+              --base https://download.qt.io `
+              --outputdir $staging
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "aqt install attempt $attempt failed"
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+          if (-not $ok) { exit 1 }
+          $marker = Join-Path $staging "$env:QT_VERSION\msvc2022_64\lib\cmake\Qt6\Qt6Config.cmake"
+          if (-not (Test-Path $marker)) { Write-Error "Qt6Config.cmake missing at $marker"; exit 1 }
+          if (Test-Path "$env:GITHUB_WORKSPACE\.qt") { Remove-Item -Recurse -Force "$env:GITHUB_WORKSPACE\.qt" }
+          Move-Item $staging "$env:GITHUB_WORKSPACE\.qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtbase-aqt-${{ env.AQT_REF }}
+
+      - name: Select Qt platform
+        shell: pwsh
+        run: |
+          Write-Host "SESSIONNAME=$env:SESSIONNAME"
+          if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
+            "QT_QPA_PLATFORM=offscreen" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "No interactive session; using QT_QPA_PLATFORM=offscreen"
+          } else {
+            Write-Host "Interactive session present ($env:SESSIONNAME); leaving the default Qt platform"
+          }
+
+      - name: Configure, build, and test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake --version
+          $prefix = Join-Path $env:GITHUB_WORKSPACE ".qt\$env:QT_VERSION\msvc2022_64"
+          $marker = Join-Path $prefix "lib\cmake\Qt6\Qt6Config.cmake"
+          if (-not (Test-Path $marker)) { Write-Error "missing $marker"; exit 1 }
+          $env:CMAKE_PREFIX_PATH = $prefix
+          $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
+          cmake --preset windows-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset windows-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset windows-release --output-on-failure --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter CimpleNote.exe | Select-Object -First 1
+          $tst = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter tst_smoke.exe | Select-Object -First 1
+          if (-not $app -or -not $tst) { Write-Error "binaries not found"; exit 1 }
+          Write-Host "CimpleNote --smoke"
+          # A Windows-subsystem binary does not inherit the call operator's
+          # stdout. Start it with redirected standard handles so the smoke
+          # line and the real exit code are visible.
+          $smokeInfo = New-Object System.Diagnostics.ProcessStartInfo
+          $smokeInfo.FileName = $app.FullName
+          $smokeInfo.Arguments = "--smoke"
+          $smokeInfo.UseShellExecute = $false
+          $smokeInfo.RedirectStandardOutput = $true
+          $smokeInfo.RedirectStandardError = $true
+          $smokeInfo.CreateNoWindow = $true
+          $smokeProcess = New-Object System.Diagnostics.Process
+          $smokeProcess.StartInfo = $smokeInfo
+          if (-not $smokeProcess.Start()) { Write-Error "failed to start CimpleNote --smoke"; exit 1 }
+          if (-not $smokeProcess.WaitForExit(30000)) {
+            try { $smokeProcess.Kill() } catch {}
+            Write-Error "CimpleNote --smoke did not exit within 30s"
+            exit 1
+          }
+          $smokeOutput = $smokeProcess.StandardOutput.ReadToEnd()
+          $smokeError = $smokeProcess.StandardError.ReadToEnd()
+          $smokeStatus = $smokeProcess.ExitCode
+          Write-Host "smoke_status=$smokeStatus"
+          Write-Host "smoke_output=$smokeOutput"
+          if ($smokeError) { Write-Host "smoke_stderr=$smokeError" }
+          if ($smokeStatus -ne 0) { exit $smokeStatus }
+          if ($smokeOutput.Trim() -ne "CimpleNote smoke: shown title=CimpleNote") {
+            Write-Error "unexpected smoke output: [$smokeOutput]"
+            exit 1
+          }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          New-Item -ItemType Directory -Force -Path $env:CIMPLENOTE_ARTIFACT_DIR | Out-Null
+          $linkage = Join-Path $env:CIMPLENOTE_ARTIFACT_DIR "linkage.txt"
+          $appPath = $app.FullName
+          $tstPath = $tst.FullName
+          cmd /c "`"$vcvars`" >nul && echo === dumpbin /dependents $appPath === && dumpbin /dependents `"$appPath`" && echo. && echo === dumpbin /dependents $tstPath === && dumpbin /dependents `"$tstPath`"" |
+            Tee-Object -FilePath $linkage
+          $text = Get-Content $linkage -Raw
+          foreach ($dll in @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Test.dll")) {
+            if ($text -notmatch [regex]::Escape($dll)) {
+              Write-Error "linkage is missing $dll"
+              exit 1
+            }
+          }
+          $png = Join-Path $env:CIMPLENOTE_ARTIFACT_DIR "tst_smoke.png"
+          if (-not (Test-Path $png)) { Write-Error "missing $png"; exit 1 }
+
+      - name: Upload grab and linkage
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-grab-and-linkage
+          path: |
+            ${{ github.workspace }}/artifacts/tst_smoke.png
+            ${{ github.workspace }}/artifacts/linkage.txt
+          if-no-files-found: error
+
+  macos:
+    name: macos
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require arm64
+        run: |
+          set -eux
+          uname -m
+          test "$(uname -m)" = "arm64"
+          clang++ --version
+          cmake --version
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-clang_64-qtbase-aqt-${{ env.AQT_REF }}
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          python3 -m pip install --user --break-system-packages \
+            "aqtinstall @ git+${AQT_GIT}@${AQT_REF}"
+          python3 -m aqt version
+          staging="${RUNNER_TEMP}/qt-staging"
+          rm -rf "${staging}"
+          ok=0
+          for attempt in 1 2 3; do
+            if python3 -m aqt install-qt mac desktop "${QT_VERSION}" clang_64 \
+              --archives qtbase \
+              --base https://download.qt.io \
+              --outputdir "${staging}"; then
+              ok=1
+              break
+            fi
+            echo "aqt install attempt ${attempt} failed"
+            rm -rf "${staging}"
+            sleep $((attempt * 5))
+          done
+          test "${ok}" -eq 1
+          test -f "${staging}/${QT_VERSION}/macos/lib/cmake/Qt6/Qt6Config.cmake"
+          rm -rf "${GITHUB_WORKSPACE}/.qt"
+          mv "${staging}" "${GITHUB_WORKSPACE}/.qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-clang_64-qtbase-aqt-${{ env.AQT_REF }}
+
+      - name: Configure, build, and test
+        run: |
+          set -euxo pipefail
+          prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/macos"
+          test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
+          export CMAKE_PREFIX_PATH="${prefix}"
+          export DYLD_FRAMEWORK_PATH="${prefix}/lib${DYLD_FRAMEWORK_PATH:+:${DYLD_FRAMEWORK_PATH}}"
+          export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+          cmake --preset macos-release
+          cmake --build --preset macos-release
+          ctest --preset macos-release --output-on-failure --verbose
+          app="$(find "${GITHUB_WORKSPACE}/build/macos-release" -type f -name CimpleNote | head -n 1)"
+          tst="$(find "${GITHUB_WORKSPACE}/build/macos-release" -type f -name tst_smoke | head -n 1)"
+          test -n "${app}"
+          test -n "${tst}"
+          test -x "${app}"
+          test -x "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$("${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
+          mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
+          {
+            echo "=== otool -L ${app} ==="
+            otool -L "${app}"
+            echo
+            echo "=== otool -L ${tst} ==="
+            otool -L "${tst}"
+          } | tee "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'QtCore' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'QtGui' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'QtWidgets' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'QtTest' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          test -s "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke.png"
+
+      - name: Upload grab and linkage
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-grab-and-linkage
+          path: |
+            ${{ github.workspace }}/artifacts/tst_smoke.png
+            ${{ github.workspace }}/artifacts/linkage.txt
+          if-no-files-found: error
+
+      - name: Upload screen grab
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-screen-grab
+          path: ${{ github.workspace }}/artifacts/tst_smoke_screen.png
+          if-no-files-found: warn
+
+  sanitizers:
+    name: sanitizers
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang 18 and Qt platform packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            g++ \
+            clang-18 \
+            libclang-rt-18-dev \
+            cmake \
+            libgl1-mesa-dev \
+            libxkbcommon-dev \
+            libxcb-cursor0 \
+            libfontconfig1 \
+            libegl1
+          clang++-18 --version
+          cmake --version
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          python3 -m pip install --user --break-system-packages \
+            "aqtinstall @ git+${AQT_GIT}@${AQT_REF}"
+          python3 -m aqt version
+          staging="${RUNNER_TEMP}/qt-staging"
+          rm -rf "${staging}"
+          ok=0
+          for attempt in 1 2 3; do
+            if python3 -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 \
+              --archives qtbase icu \
+              --base https://download.qt.io \
+              --outputdir "${staging}"; then
+              ok=1
+              break
+            fi
+            echo "aqt install attempt ${attempt} failed"
+            rm -rf "${staging}"
+            sleep $((attempt * 5))
+          done
+          test "${ok}" -eq 1
+          test -f "${staging}/${QT_VERSION}/gcc_64/lib/cmake/Qt6/Qt6Config.cmake"
+          rm -rf "${GITHUB_WORKSPACE}/.qt"
+          mv "${staging}" "${GITHUB_WORKSPACE}/.qt"
+
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.qt
+          key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+
+      - name: Configure, build, and test
+        run: |
+          set -euxo pipefail
+          prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/gcc_64"
+          test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
+          export CMAKE_PREFIX_PATH="${prefix}"
+          export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+          # Clang selects the newest installed GCC. Pin it to the g++ that
+          # provides libstdc++ so the link of the compiler itself succeeds.
+          gcc_dir="$(dirname "$(g++ -print-file-name=libstdc++.so)")"
+          case "${gcc_dir}" in
+            /*) ;;
+            *) echo "g++ did not report a libstdc++ path"; exit 1 ;;
+          esac
+          export CXXFLAGS="--gcc-install-dir=${gcc_dir}"
+          cmake --preset linux-sanitizers
+          cmake --build --preset linux-sanitizers
+          set +e
+          python3 - <<'PY'
+          import json
+          import os
+          import shlex
+          import sys
+          workspace = os.environ["GITHUB_WORKSPACE"]
+          db_path = os.path.join(workspace, "build", "linux-sanitizers", "compile_commands.json")
+          expected = [
+              "src/app/MainWindow.cpp",
+              "src/app/main.cpp",
+              "tests/tst_smoke.cpp",
+          ]
+          required = [
+              "-fsanitize=address,undefined",
+              "-fno-sanitize-recover=all",
+              "-fno-omit-frame-pointer",
+              "-fno-sanitize=vptr",
+              "-Wall",
+              "-Wextra",
+              "-Wpedantic",
+              "-Wconversion",
+              "-Wshadow",
+              "-Werror",
+          ]
+          if not os.path.isfile(db_path):
+              print("FAIL missing compile database " + db_path, flush=True)
+              sys.exit(1)
+          with open(db_path, encoding="utf-8") as handle:
+              commands = json.load(handle)
+          if not isinstance(commands, list) or len(commands) == 0:
+              print("FAIL empty compile database", flush=True)
+              sys.exit(1)
+
+          def argv(entry):
+              arguments = entry.get("arguments")
+              if isinstance(arguments, list):
+                  return [str(item) for item in arguments]
+              command = entry.get("command")
+              if isinstance(command, str) and command:
+                  return shlex.split(command)
+              return []
+
+          by_file = {path: [] for path in expected}
+          matched = 0
+          for entry in commands:
+              raw = entry.get("file")
+              if not isinstance(raw, str) or raw == "":
+                  continue
+              directory = entry.get("directory", workspace)
+              absolute = raw if os.path.isabs(raw) else os.path.join(directory, raw)
+              relative = os.path.relpath(os.path.abspath(absolute), workspace).replace(os.sep, "/")
+              if relative not in by_file:
+                  continue
+              matched += 1
+              by_file[relative].append(set(argv(entry)))
+          failed = False
+          if matched == 0:
+              print("FAIL no translation units matched", flush=True)
+              failed = True
+          for path in expected:
+              argsets = by_file[path]
+              if not argsets:
+                  print("FAIL " + path + " missing from compile database", flush=True)
+                  failed = True
+                  continue
+              missing = [flag for flag in required if any(flag not in tokens for tokens in argsets)]
+              if missing:
+                  print("FAIL " + path + " missing " + ", ".join(missing), flush=True)
+                  failed = True
+              else:
+                  print("PASS " + path, flush=True)
+          if failed:
+              sys.exit(1)
+          PY
+          flag_status=$?
+          set -e
+          echo "sanitizer-flag-check status=${flag_status}"
+          set +e
+          ctest --preset linux-sanitizers --output-on-failure --verbose
+          ctest_status=$?
+          set -e
+          app="$(find "${GITHUB_WORKSPACE}/build/linux-sanitizers" -type f -name CimpleNote -executable | head -n 1)"
+          tst="$(find "${GITHUB_WORKSPACE}/build/linux-sanitizers" -type f -name tst_smoke -executable | head -n 1)"
+          test -n "${app}"
+          test -n "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$(timeout 30s "${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${flag_status}" -eq 0
+          test "${ctest_status}" -eq 0
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
+          mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
+          {
+            echo "=== ldd ${app} ==="
+            ldd "${app}"
+            echo
+            echo "=== ldd ${tst} ==="
+            ldd "${tst}"
+          } | tee "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Core\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Gui\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Widgets\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          grep -E 'libQt6Test\.so' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"
+          if ! nm "${tst}" | grep -q '__asan_init'; then
+            echo "AddressSanitizer runtime is not linked into tst_smoke"
+            exit 1
+          fi
+          if grep -q 'not a dynamic executable' "${CIMPLENOTE_ARTIFACT_DIR}/linkage.txt"; then
+            echo "CimpleNote is not dynamically linked"
+            exit 1
+          fi
+          test -s "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke.png"
+
+      - name: Upload grab and linkage
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizers-grab-and-linkage
+          path: |
+            ${{ github.workspace }}/artifacts/tst_smoke.png
+            ${{ github.workspace }}/artifacts/linkage.txt
+          if-no-files-found: error

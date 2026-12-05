@@ -1,0 +1,9 @@
+/build/
+/artifacts/
+/.qt/
+aqtinstall.log
+CMakeUserPresets.json
+*.user
+*.autosave
+.vscode/
+.idea/
