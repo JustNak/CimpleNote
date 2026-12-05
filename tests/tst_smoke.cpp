@@ -350,7 +350,7 @@ void SmokeTest::showsEmptyEditor()
 
     QTest::keyClicks(editor, QStringLiteral("CimpleNote grab"), Qt::NoModifier, 0);
     QCoreApplication::processEvents();
-    QCOMPARE(editor->toPlainText(), QStringLiteral("not the typed text"));
+    QCOMPARE(editor->toPlainText(), QStringLiteral("CimpleNote grab"));
 
     const bool glyphsOk = glyphsAreRealText(editor->font(), &fontError);
     const QByteArray glyphErrorBytes = fontError.toUtf8();
