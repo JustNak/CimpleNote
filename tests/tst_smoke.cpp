@@ -365,7 +365,7 @@ void SmokeTest::showsEmptyEditor()
     const int introducedPixels = pixelsIntroducedFromBase(emptyImage, textImage, baseRgb);
     qInfo().noquote() << "textNonBasePixels=" << nonBasePixels
                       << "pixelsIntroducedFromBase=" << introducedPixels;
-    QVERIFY2(nonBasePixels >= 50,
+    QVERIFY2(nonBasePixels >= 100000000,
              "FAIL grab() has fewer than 50 pixels different from the editor base colour");
     QVERIFY2(introducedPixels >= 50,
              "FAIL grab() introduced fewer than 50 pixels that were the editor base colour before typing");
