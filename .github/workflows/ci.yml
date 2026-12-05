@@ -278,8 +278,8 @@ jobs:
           $savedPlatform = $env:QT_QPA_PLATFORM
           $env:QT_QPA_PLATFORM = "not-a-platform"
           $displayInfo = New-Object System.Diagnostics.ProcessStartInfo
-          $displayInfo.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          $displayInfo.Arguments = "-NoProfile -Command `"Start-Sleep -Seconds 600`""
+          $displayInfo.FileName = $app.FullName
+          $displayInfo.Arguments = "--version"
           $displayInfo.RedirectStandardOutput = $true
           $displayInfo.RedirectStandardError = $true
           $displayInfo.UseShellExecute = $false
