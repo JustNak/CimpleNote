@@ -1,11 +1,11 @@
 total 44
-drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 06:51 .
-drwxr-xr-x 7 ubuntu ubuntu 4096 Dec  5 06:51 ..
--rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 06:51 ctest.txt
--rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 06:51 smoke.err
--rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 06:51 smoke.txt
--rw------- 1 ubuntu ubuntu 3224 Dec  5 06:51 transcript.txt
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke.png
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke_screen.png
--rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 06:51 version.err
--rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 06:51 version.txt
+drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 10:58 .
+drwxr-xr-x 9 ubuntu ubuntu 4096 Dec  5 10:57 ..
+-rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 10:58 ctest.txt
+-rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 10:58 smoke.err
+-rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 10:58 smoke.txt
+-rw------- 1 ubuntu ubuntu 3393 Dec  5 10:58 transcript.txt
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 10:58 tst_smoke.png
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 10:58 tst_smoke_screen.png
+-rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 10:58 version.err
+-rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 10:58 version.txt

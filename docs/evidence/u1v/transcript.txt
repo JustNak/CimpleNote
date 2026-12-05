@@ -1,9 +1,11 @@
+code head 87ac50e2d70bb6b176fab0692fb35151caabaf20
+fresh build dir /agent/repos/CimpleNote/build/linux-debug
 cmake configure linux-debug
 cmake build linux-debug
 configure_status=0
 build_status=0
 doctor: binary exists: /agent/repos/CimpleNote/build/linux-debug/src/app/CimpleNote
-doctor: --version status=0 stdout=CimpleNote 6.12.1 git bc1285ac003e60c58291247065bc887c27ac741d
+doctor: --version status=0 stdout=CimpleNote 6.12.1 git 87ac50e2d70bb6b176fab0692fb35151caabaf20
 CimpleNote --smoke
 smoke_status=0
 smoke_stdout=CimpleNote smoke: shown title=CimpleNote
@@ -11,7 +13,7 @@ ctest linux-debug
 ctest_status=0
 ----- version.txt -----
 status=0
-stdout=CimpleNote 6.12.1 git bc1285ac003e60c58291247065bc887c27ac741d
+stdout=CimpleNote 6.12.1 git 87ac50e2d70bb6b176fab0692fb35151caabaf20
 stderr:
 ----- smoke.txt -----
 status=0
@@ -55,14 +57,15 @@ test 1
 
 Total Test time (real) =   0.07 sec
 doctor and drive passed
-===== ls -la /agent/repos/CimpleNote/verify-out/bc1285ac003e60c58291247065bc887c27ac741d after cleanup =====
-total 40
-drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 06:51 .
-drwxr-xr-x 7 ubuntu ubuntu 4096 Dec  5 06:51 ..
--rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 06:51 ctest.txt
--rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 06:51 smoke.err
--rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 06:51 smoke.txt
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke.png
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke_screen.png
--rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 06:51 version.err
--rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 06:51 version.txt
+===== ls -la /agent/repos/CimpleNote/verify-out/87ac50e2d70bb6b176fab0692fb35151caabaf20 after cleanup =====
+total 48
+drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 10:58 .
+drwxr-xr-x 9 ubuntu ubuntu 4096 Dec  5 10:57 ..
+-rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 10:58 ctest.txt
+-rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 10:58 smoke.err
+-rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 10:58 smoke.txt
+-rw------- 1 ubuntu ubuntu 4258 Dec  5 10:57 transcript.txt
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 10:58 tst_smoke.png
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 10:58 tst_smoke_screen.png
+-rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 10:58 version.err
+-rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 10:58 version.txt
