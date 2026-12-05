@@ -83,7 +83,6 @@ jobs:
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_run_bounded.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          echo dirt > "${GITHUB_WORKSPACE}/unquoted-dirty.txt"
           set +e
           dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
           dirty_status=$?
