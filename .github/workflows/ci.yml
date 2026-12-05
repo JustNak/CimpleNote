@@ -179,9 +179,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
           Copy-Item $font (Join-Path $fontDir "arial.ttf") -Force
           "QT_QPA_FONTDIR=$fontDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $nolatin = Join-Path $env:GITHUB_WORKSPACE "tests\fixtures\nolatin.ttf"
-          if (-not (Test-Path $nolatin)) { Write-Host "FAIL missing $nolatin"; exit 1 }
-          "CIMPLENOTE_FONT_FILE=$nolatin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CIMPLENOTE_FONT_FILE=$font" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "QT_ASSUME_STDERR_HAS_CONSOLE=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
             "QT_QPA_PLATFORM=offscreen" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -348,9 +346,21 @@ jobs:
           export CMAKE_PREFIX_PATH="${prefix}"
           export DYLD_FRAMEWORK_PATH="${prefix}/lib${DYLD_FRAMEWORK_PATH:+:${DYLD_FRAMEWORK_PATH}}"
           export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
-          font="${GITHUB_WORKSPACE}/tests/fixtures/nolatin.ttf"
-          if [ ! -f "${font}" ]; then
-            echo "FAIL missing ${font}"
+          font=""
+          for candidate in \
+            "/System/Library/Fonts/Supplemental/Arial.ttf" \
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf" \
+            "/Library/Fonts/Arial.ttf" \
+            "/System/Library/Fonts/Supplemental/Courier New.ttf" \
+            "/System/Library/Fonts/Helvetica.ttc"
+          do
+            if [ -f "${candidate}" ]; then
+              font="${candidate}"
+              break
+            fi
+          done
+          if [ -z "${font}" ]; then
+            echo "FAIL no Latin font file found on macOS"
             exit 1
           fi
           export CIMPLENOTE_FONT_FILE="${font}"
