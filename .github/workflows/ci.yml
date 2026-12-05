@@ -60,11 +60,9 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/boxlatin/boxlatin.ttf" "${font_dir}/boxlatin.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
-          # Linux offscreen uses fontconfig, which ignores QT_QPA_FONTDIR when
-          # the system cache already has a family. Pin the config to this dir
-          # so the app default face is DejaVu Sans.
+          # Throwaway: the only face is a blank .notdef plus rectangle glyphs.
           font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
           mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"
           printf '%s\n' \
@@ -183,7 +181,7 @@ jobs:
           }
           $fontDir = Join-Path $env:RUNNER_TEMP "cimplenote-fonts"
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-          Copy-Item $font (Join-Path $fontDir "arial.ttf") -Force
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "ci\fixtures\boxlatin\boxlatin.ttf") (Join-Path $fontDir "boxlatin.ttf") -Force
           "QT_QPA_FONTDIR=$fontDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "QT_ASSUME_STDERR_HAS_CONSOLE=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
@@ -554,7 +552,7 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/boxlatin/boxlatin.ttf" "${font_dir}/boxlatin.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
           font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
           mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"
