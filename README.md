@@ -31,7 +31,7 @@ export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/gcc_64"
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
-./build/linux-debug/CimpleNote
+./build/linux-debug/src/app/CimpleNote
 ```
 
 The `linux-debug` test preset sets `QT_QPA_PLATFORM=offscreen`.
@@ -45,6 +45,7 @@ export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/macos"
 cmake --preset macos-release
 cmake --build --preset macos-release
 ctest --preset macos-release
+./build/macos-release/src/app/CimpleNote
 ```
 
 Windows (MSVC 2022, Release), from a Visual Studio developer prompt:
@@ -55,6 +56,7 @@ set CMAKE_PREFIX_PATH=%USERPROFILE%\Qt\6.12.1\msvc2022_64
 cmake --preset windows-release
 cmake --build --preset windows-release
 ctest --preset windows-release
+build\windows-release\Release\CimpleNote.exe
 ```
 
 Sanitizers on Linux (Clang 18, plus the compiler-rt package that provides
@@ -68,4 +70,5 @@ export CMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/gcc_64"
 cmake --preset linux-sanitizers
 cmake --build --preset linux-sanitizers
 ctest --preset linux-sanitizers
+./build/linux-sanitizers/src/app/CimpleNote
 ```

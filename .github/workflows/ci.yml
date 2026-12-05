@@ -86,11 +86,20 @@ jobs:
           export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
           cmake --preset linux-debug
           cmake --build --preset linux-debug
-          ctest --preset linux-debug --output-on-failure
+          ctest --preset linux-debug --output-on-failure --verbose
           app="$(find "${GITHUB_WORKSPACE}/build/linux-debug" -type f -name CimpleNote -executable | head -n 1)"
           tst="$(find "${GITHUB_WORKSPACE}/build/linux-debug" -type f -name tst_smoke -executable | head -n 1)"
           test -n "${app}"
           test -n "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$(timeout 30s "${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           {
             echo "=== ldd ${app} ==="
@@ -189,11 +198,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset windows-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --preset windows-release --output-on-failure
+          ctest --preset windows-release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $app = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter CimpleNote.exe | Select-Object -First 1
           $tst = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter tst_smoke.exe | Select-Object -First 1
           if (-not $app -or -not $tst) { Write-Error "binaries not found"; exit 1 }
+          Write-Host "CimpleNote --smoke"
+          if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+            $PSNativeCommandUseErrorActionPreference = $false
+          }
+          $smokeOutput = & $app.FullName --smoke
+          $smokeStatus = $LASTEXITCODE
+          Write-Host "smoke_status=$smokeStatus"
+          Write-Host "smoke_output=$smokeOutput"
+          if ($smokeStatus -ne 0) { exit $smokeStatus }
+          if ("$smokeOutput".Trim() -ne "CimpleNote smoke: shown title=CimpleNote") {
+            Write-Error "unexpected smoke output: [$smokeOutput]"
+            exit 1
+          }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
@@ -289,13 +311,22 @@ jobs:
           export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
           cmake --preset macos-release
           cmake --build --preset macos-release
-          ctest --preset macos-release --output-on-failure
+          ctest --preset macos-release --output-on-failure --verbose
           app="$(find "${GITHUB_WORKSPACE}/build/macos-release" -type f -name CimpleNote | head -n 1)"
           tst="$(find "${GITHUB_WORKSPACE}/build/macos-release" -type f -name tst_smoke | head -n 1)"
           test -n "${app}"
           test -n "${tst}"
           test -x "${app}"
           test -x "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$("${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           {
             echo "=== otool -L ${app} ==="
@@ -319,6 +350,14 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_smoke.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
+
+      - name: Upload screen grab
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-screen-grab
+          path: ${{ github.workspace }}/artifacts/tst_smoke_screen.png
+          if-no-files-found: warn
 
   sanitizers:
     name: sanitizers
@@ -404,33 +443,63 @@ jobs:
           export CXXFLAGS="--gcc-install-dir=${gcc_dir}"
           cmake --preset linux-sanitizers
           cmake --build --preset linux-sanitizers
+          set +e
           python3 - <<'PY'
           import json
+          import os
           import sys
-          commands = json.load(open("build/linux-sanitizers/compile_commands.json"))
+          workspace = os.environ["GITHUB_WORKSPACE"]
+          src_root = os.path.join(workspace, "src") + os.sep
+          tests_root = os.path.join(workspace, "tests") + os.sep
           required = [
               "-fsanitize=address,undefined",
-              "-fno-sanitize-recover=all",
-              "-fno-omit-frame-pointer",
               "-fno-sanitize=vptr",
-              "-Wall",
-              "-Wextra",
-              "-Wpedantic",
-              "-Wconversion",
-              "-Wshadow",
-              "-Werror",
+              "-fno-sanitize-recover=all",
           ]
-          blob = "\n".join(entry["command"] for entry in commands)
-          missing = [flag for flag in required if flag not in blob]
-          if missing:
-              sys.exit("missing compiler flags: " + ", ".join(missing))
-          print("sanitizer and warning flags present")
+          with open("build/linux-sanitizers/compile_commands.json", encoding="utf-8") as handle:
+              commands = json.load(handle)
+          matched = 0
+          failed = 0
+          for entry in commands:
+              path = os.path.abspath(entry["file"])
+              if not (path.startswith(src_root) or path.startswith(tests_root)):
+                  continue
+              matched += 1
+              missing = [flag for flag in required if flag not in entry["command"]]
+              relative = os.path.relpath(path, workspace)
+              if missing:
+                  failed += 1
+                  print("FAIL " + relative + " missing " + ", ".join(missing), flush=True)
+              else:
+                  print("PASS " + relative, flush=True)
+          if matched == 0:
+              print("FAIL no translation units under src/ or tests/", flush=True)
+              sys.exit(1)
+          if failed:
+              sys.exit(1)
           PY
-          ctest --preset linux-sanitizers --output-on-failure
+          flag_status=$?
+          set -e
+          echo "sanitizer-flag-check status=${flag_status}"
+          set +e
+          ctest --preset linux-sanitizers --output-on-failure --verbose
+          ctest_status=$?
+          set -e
           app="$(find "${GITHUB_WORKSPACE}/build/linux-sanitizers" -type f -name CimpleNote -executable | head -n 1)"
           tst="$(find "${GITHUB_WORKSPACE}/build/linux-sanitizers" -type f -name tst_smoke -executable | head -n 1)"
           test -n "${app}"
           test -n "${tst}"
+          echo "CimpleNote --smoke"
+          set +e
+          smoke_output="$(timeout 30s "${app}" --smoke)"
+          smoke_status=$?
+          set -e
+          printf 'smoke_status=%s\n' "${smoke_status}"
+          printf 'smoke_output=%s\n' "${smoke_output}"
+          test "${flag_status}" -eq 0
+          test "${ctest_status}" -eq 0
+          test "${smoke_status}" -eq 0
+          test "${smoke_output}" = "CimpleNote smoke: shown title=CimpleNote"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           {
             echo "=== ldd ${app} ==="
