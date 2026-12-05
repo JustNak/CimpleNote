@@ -443,7 +443,6 @@ jobs:
             echo "FAIL missing tst_smoke_screen.png"
             exit 1
           fi
-          rm -f "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke_screen.png"
 
       - name: Upload grab and linkage
         if: success()
