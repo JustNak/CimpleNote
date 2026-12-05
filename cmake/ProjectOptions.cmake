@@ -23,8 +23,8 @@ function(cimplenote_configure_target target)
             -Wall
             -Wextra
             -Wpedantic
-            -Wconversion
             -Wshadow
+            -Wconversion
             -Werror)
     endif()
 
