@@ -3,7 +3,7 @@ cmake build linux-debug
 configure_status=0
 build_status=0
 doctor: binary exists: /agent/repos/CimpleNote/build/linux-debug/src/app/CimpleNote
-doctor: --version status=0 stdout=CimpleNote 6.12.1 git 582b0d6bf77d7bff9bfbb8071090f472e753877a
+doctor: --version status=0 stdout=CimpleNote 6.12.1 git bc1285ac003e60c58291247065bc887c27ac741d
 CimpleNote --smoke
 smoke_status=0
 smoke_stdout=CimpleNote smoke: shown title=CimpleNote
@@ -11,7 +11,7 @@ ctest linux-debug
 ctest_status=0
 ----- version.txt -----
 status=0
-stdout=CimpleNote 6.12.1 git 582b0d6bf77d7bff9bfbb8071090f472e753877a
+stdout=CimpleNote 6.12.1 git bc1285ac003e60c58291247065bc887c27ac741d
 stderr:
 ----- smoke.txt -----
 status=0
@@ -47,22 +47,22 @@ test 1
 1: cimplenote-smoke-log platform=offscreen font=DejaVu Sans plainText=CimpleNote grab overlap=100
 1: PASS   : SmokeTest::showsEmptyEditor()
 1: PASS   : SmokeTest::cleanupTestCase()
-1: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 55ms
+1: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 57ms
 1: ********* Finished testing of SmokeTest *********
 1/1 Test #1: tst_smoke ........................   Passed    0.06 sec
 
 100% tests passed, 0 tests failed out of 1
 
-Total Test time (real) =   0.06 sec
+Total Test time (real) =   0.07 sec
 doctor and drive passed
-===== ls -la /agent/repos/CimpleNote/verify-out/582b0d6bf77d7bff9bfbb8071090f472e753877a after cleanup =====
+===== ls -la /agent/repos/CimpleNote/verify-out/bc1285ac003e60c58291247065bc887c27ac741d after cleanup =====
 total 40
-drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 06:02 .
-drwxr-xr-x 6 ubuntu ubuntu 4096 Dec  5 06:02 ..
--rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 06:02 ctest.txt
--rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 06:02 smoke.err
--rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 06:02 smoke.txt
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:02 tst_smoke.png
--rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:02 tst_smoke_screen.png
--rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 06:02 version.err
--rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 06:02 version.txt
+drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 06:51 .
+drwxr-xr-x 7 ubuntu ubuntu 4096 Dec  5 06:51 ..
+-rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 06:51 ctest.txt
+-rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 06:51 smoke.err
+-rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 06:51 smoke.txt
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke.png
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:51 tst_smoke_screen.png
+-rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 06:51 version.err
+-rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 06:51 version.txt
