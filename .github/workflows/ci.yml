@@ -204,15 +204,32 @@ jobs:
           $tst = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter tst_smoke.exe | Select-Object -First 1
           if (-not $app -or -not $tst) { Write-Error "binaries not found"; exit 1 }
           Write-Host "CimpleNote --smoke"
-          if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
-            $PSNativeCommandUseErrorActionPreference = $false
+          # A Windows-subsystem binary does not inherit the call operator's
+          # stdout. Start it with redirected standard handles so the smoke
+          # line and the real exit code are visible.
+          $smokeInfo = New-Object System.Diagnostics.ProcessStartInfo
+          $smokeInfo.FileName = $app.FullName
+          $smokeInfo.Arguments = "--smoke"
+          $smokeInfo.UseShellExecute = $false
+          $smokeInfo.RedirectStandardOutput = $true
+          $smokeInfo.RedirectStandardError = $true
+          $smokeInfo.CreateNoWindow = $true
+          $smokeProcess = New-Object System.Diagnostics.Process
+          $smokeProcess.StartInfo = $smokeInfo
+          if (-not $smokeProcess.Start()) { Write-Error "failed to start CimpleNote --smoke"; exit 1 }
+          if (-not $smokeProcess.WaitForExit(30000)) {
+            try { $smokeProcess.Kill() } catch {}
+            Write-Error "CimpleNote --smoke did not exit within 30s"
+            exit 1
           }
-          $smokeOutput = & $app.FullName --smoke
-          $smokeStatus = $LASTEXITCODE
+          $smokeOutput = $smokeProcess.StandardOutput.ReadToEnd()
+          $smokeError = $smokeProcess.StandardError.ReadToEnd()
+          $smokeStatus = $smokeProcess.ExitCode
           Write-Host "smoke_status=$smokeStatus"
           Write-Host "smoke_output=$smokeOutput"
+          if ($smokeError) { Write-Host "smoke_stderr=$smokeError" }
           if ($smokeStatus -ne 0) { exit $smokeStatus }
-          if ("$smokeOutput".Trim() -ne "CimpleNote smoke: shown title=CimpleNote") {
+          if ($smokeOutput.Trim() -ne "CimpleNote smoke: shown title=CimpleNote") {
             Write-Error "unexpected smoke output: [$smokeOutput]"
             exit 1
           }
