@@ -196,7 +196,7 @@ fi
 
 log "ctest linux-debug"
 set +e
-ctest --preset linux-debug --output-on-failure --verbose >"${EVIDENCE}/ctest.txt" 2>&1
+ctest --preset linux-does-not-exist --output-on-failure --verbose >"${EVIDENCE}/ctest.txt" 2>&1
 ctest_status=$?
 set -e
 log "ctest_status=${ctest_status}"
