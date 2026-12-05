@@ -630,9 +630,7 @@ jobs:
           CIMPLENOTE_REQUIRE_CLANG=1 python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
           cmake --preset linux-sanitizers
           cmake --build --preset linux-sanitizers
-          python3 -c 'import json,os; p=os.environ["GITHUB_WORKSPACE"]+"/build/linux-sanitizers/compile_commands.json"; data=json.load(open(p));
-[entry.__setitem__("command", entry["command"].replace("clang++-18 ", "clang++-18 NOT_A_FLAG ", 1)) for entry in data if isinstance(entry.get("command"), str)];
-json.dump(data, open(p,"w"), indent=2); print("injected NOT_A_FLAG")'
+          python3 -c 'import json,os; p=os.environ["GITHUB_WORKSPACE"]+"/build/linux-sanitizers/compile_commands.json"; data=json.load(open(p)); [entry.__setitem__("command", entry["command"].replace("clang++-18 ", "clang++-18 NOT_A_FLAG ", 1)) for entry in data if isinstance(entry.get("command"), str)]; json.dump(data, open(p,"w")); print("injected NOT_A_FLAG")'
           set +e
           python3 "${GITHUB_WORKSPACE}/ci/check_sanitizer_flags.py" \
             "${GITHUB_WORKSPACE}/build/linux-sanitizers/compile_commands.json" \
