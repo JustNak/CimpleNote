@@ -1,0 +1,68 @@
+cmake configure linux-debug
+cmake build linux-debug
+configure_status=0
+build_status=0
+doctor: binary exists: /agent/repos/CimpleNote/build/linux-debug/src/app/CimpleNote
+doctor: --version status=0 stdout=CimpleNote 6.12.1 git 582b0d6bf77d7bff9bfbb8071090f472e753877a
+CimpleNote --smoke
+smoke_status=0
+smoke_stdout=CimpleNote smoke: shown title=CimpleNote
+ctest linux-debug
+ctest_status=0
+----- version.txt -----
+status=0
+stdout=CimpleNote 6.12.1 git 582b0d6bf77d7bff9bfbb8071090f472e753877a
+stderr:
+----- smoke.txt -----
+status=0
+stdout=CimpleNote smoke: shown title=CimpleNote
+stderr:
+This plugin does not support propagateSizeHints()
+platformName=offscreen
+----- ctest.txt -----
+UpdateCTestConfiguration  from :/agent/repos/CimpleNote/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/agent/repos/CimpleNote/build/linux-debug/DartConfiguration.tcl
+Parse Config file:/agent/repos/CimpleNote/build/linux-debug/DartConfiguration.tcl
+Test project /agent/repos/CimpleNote/build/linux-debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: tst_smoke
+
+1: Test command: /agent/repos/CimpleNote/build/linux-debug/tests/tst_smoke
+1: Working Directory: /agent/repos/CimpleNote/build/linux-debug/tests
+1: Test timeout computed to be: 1500
+1: ********* Start testing of SmokeTest *********
+1: Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.5.0 20240719 (Red Hat 11.5.0-5)), ubuntu 24.04
+1: PASS   : SmokeTest::initTestCase()
+1: QWARN  : SmokeTest::showsEmptyEditor() This plugin does not support propagateSizeHints()
+1: QINFO  : SmokeTest::showsEmptyEditor() platformName= offscreen style= fusion paletteBase= #ffffff fontFamily= DejaVu Sans
+1: QINFO  : SmokeTest::showsEmptyEditor() emptyNonBasePixels= 2810
+1: QINFO  : SmokeTest::showsEmptyEditor() textNonBasePixels= 3319 pixelsIntroducedFromBase= 518
+1: QINFO  : SmokeTest::showsEmptyEditor() screenGrab= 800 x 600 textInkOverlapPercent= 100
+1: cimplenote-smoke-log platform=offscreen font=DejaVu Sans plainText=CimpleNote grab overlap=100
+1: PASS   : SmokeTest::showsEmptyEditor()
+1: PASS   : SmokeTest::cleanupTestCase()
+1: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 55ms
+1: ********* Finished testing of SmokeTest *********
+1/1 Test #1: tst_smoke ........................   Passed    0.06 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.06 sec
+doctor and drive passed
+===== ls -la /agent/repos/CimpleNote/verify-out/582b0d6bf77d7bff9bfbb8071090f472e753877a after cleanup =====
+total 40
+drwxr-xr-x 2 ubuntu ubuntu 4096 Dec  5 06:02 .
+drwxr-xr-x 6 ubuntu ubuntu 4096 Dec  5 06:02 ..
+-rw-r--r-- 1 ubuntu ubuntu 1902 Dec  5 06:02 ctest.txt
+-rw-r--r-- 1 ubuntu ubuntu   73 Dec  5 06:02 smoke.err
+-rw-r--r-- 1 ubuntu ubuntu  138 Dec  5 06:02 smoke.txt
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:02 tst_smoke.png
+-rw-r--r-- 1 ubuntu ubuntu 4468 Dec  5 06:02 tst_smoke_screen.png
+-rw-r--r-- 1 ubuntu ubuntu    0 Dec  5 06:02 version.err
+-rw-r--r-- 1 ubuntu ubuntu   87 Dec  5 06:02 version.txt
