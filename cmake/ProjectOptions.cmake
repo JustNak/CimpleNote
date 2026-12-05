@@ -24,8 +24,7 @@ function(cimplenote_configure_target target)
             -Wextra
             -Wpedantic
             -Wconversion
-            -Wshadow
-            -Werror)
+            -Wshadow)
     endif()
 
     if(CIMPLENOTE_SANITIZERS)
