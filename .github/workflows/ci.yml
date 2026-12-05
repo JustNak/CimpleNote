@@ -83,6 +83,20 @@ jobs:
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_run_bounded.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
+          git config user.email "cimplenote@example.com"
+          git config user.name "CimpleNote"
+          subsrc="${RUNNER_TEMP}/subsrc"
+          git init -q "${subsrc}"
+          git -C "${subsrc}" config user.email "cimplenote@example.com"
+          git -C "${subsrc}" config user.name "CimpleNote"
+          echo base > "${subsrc}/file"
+          git -C "${subsrc}" add file
+          git -C "${subsrc}" commit -q -m init
+          git config protocol.file.allow always
+          git -c protocol.file.allow=always submodule add "${subsrc}" proof-sub
+          git commit -q -m "add proof submodule"
+          echo dirt >> proof-sub/file
+          git config submodule.proof-sub.ignore dirty
           set +e
           dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
           dirty_status=$?
