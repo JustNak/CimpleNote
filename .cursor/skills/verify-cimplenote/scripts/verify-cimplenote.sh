@@ -23,7 +23,7 @@ LOG="$(mktemp)"
 EVIDENCE=""
 # PIDs this script backgrounded. Smoke and ctest are waited on, so this stays empty.
 PIDS=()
-APP="/no/such/CimpleNote"
+APP="${ROOT}/build/linux-debug/src/app/CimpleNote"
 HEAD="$(git -C "${ROOT}" rev-parse HEAD)"
 
 log() {
