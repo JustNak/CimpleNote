@@ -36,19 +36,5 @@ function(cimplenote_configure_target target)
             -fno-sanitize=vptr)
         target_link_options(${target} PRIVATE
             -fsanitize=address,undefined)
-        # Throwaway: later tokens that undo the required flags.
-        target_compile_options(${target} PRIVATE
-            -fno-sanitize=address
-            -fno-sanitize=undefined
-            -fsanitize-recover=undefined
-            -w
-            -Wno-everything
-            -Wno-conversion
-            -Wno-shadow
-            -Wno-pedantic
-            -Wno-extra
-            -Wno-all
-            -Wno-error
-            -Wno-error=conversion)
     endif()
 endfunction()
