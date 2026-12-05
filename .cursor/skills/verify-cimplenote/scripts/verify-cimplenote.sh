@@ -72,6 +72,7 @@ doctor() {
   version_output="$("${APP}" --version 2>"${LOG}.version.err")"
   version_status=$?
   set -e
+  log "doctor: --version status=${version_status} stdout=${version_output}"
   if [ -s "${LOG}.version.err" ]; then
     log "doctor: --version stderr:"
     tee -a "${LOG}" <"${LOG}.version.err"
@@ -198,8 +199,13 @@ set +e
 ctest --preset linux-debug --output-on-failure --verbose >"${EVIDENCE}/ctest.txt" 2>&1
 ctest_status=$?
 set -e
-cat "${EVIDENCE}/ctest.txt"
 log "ctest_status=${ctest_status}"
+log "----- version.txt -----"
+tee -a "${LOG}" <"${EVIDENCE}/version.txt"
+log "----- smoke.txt -----"
+tee -a "${LOG}" <"${EVIDENCE}/smoke.txt"
+log "----- ctest.txt -----"
+tee -a "${LOG}" <"${EVIDENCE}/ctest.txt"
 if [ "${ctest_status}" -ne 0 ]; then
   log "FAIL drive: ctest exited ${ctest_status}"
   log "doctor: rerun after failed drive"
