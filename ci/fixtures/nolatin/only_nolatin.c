@@ -20,6 +20,7 @@ typedef CTFontRef (*CreateDescFn)(CTFontDescriptorRef, CGFloat, const CGAffineTr
 
 static CTFontDescriptorRef descriptor = NULL;
 static int ready = 0;
+static int depth = 0;
 
 static CreateDescFn real_create(void)
 {
@@ -35,7 +36,10 @@ static CTFontRef only_font(CGFloat size)
     if (size <= 0.0) {
         size = 12.0;
     }
-    return real(descriptor, size, NULL);
+    depth += 1;
+    CTFontRef font = real(descriptor, size, NULL);
+    depth -= 1;
+    return font;
 }
 
 __attribute__((constructor)) static void load_only_font(void)
@@ -61,8 +65,26 @@ __attribute__((constructor)) static void load_only_font(void)
     ready = 1;
 }
 
+typedef CTFontRef (*CreateNameFn)(CFStringRef, CGFloat, const CGAffineTransform *);
+typedef CTFontRef (*CreateUiFn)(CTFontUIFontType, CGFloat, CFStringRef);
+
+static CTFontRef real_name(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
+{
+    CreateNameFn real = (CreateNameFn)dlsym(RTLD_NEXT, "CTFontCreateWithName");
+    return real == NULL ? NULL : real(name, size, matrix);
+}
+
+static CTFontRef real_ui(CTFontUIFontType type, CGFloat size, CFStringRef language)
+{
+    CreateUiFn real = (CreateUiFn)dlsym(RTLD_NEXT, "CTFontCreateUIFontForLanguage");
+    return real == NULL ? NULL : real(type, size, language);
+}
+
 static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
 {
+    if (!ready || depth > 0) {
+        return real_name(name, size, matrix);
+    }
     (void)name;
     (void)matrix;
     return only_font(size);
@@ -71,12 +93,9 @@ static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransfo
 static CTFontRef fake_desc(CTFontDescriptorRef requested, CGFloat size, const CGAffineTransform *matrix)
 {
     CreateDescFn real;
-    if (!ready) {
+    if (!ready || depth > 0) {
         real = real_create();
-        if (real == NULL) {
-            return NULL;
-        }
-        return real(requested, size, matrix);
+        return real == NULL ? NULL : real(requested, size, matrix);
     }
     (void)requested;
     (void)matrix;
@@ -85,6 +104,9 @@ static CTFontRef fake_desc(CTFontDescriptorRef requested, CGFloat size, const CG
 
 static CTFontRef fake_ui(CTFontUIFontType type, CGFloat size, CFStringRef language)
 {
+    if (!ready || depth > 0) {
+        return real_ui(type, size, language);
+    }
     (void)type;
     (void)language;
     return only_font(size);
