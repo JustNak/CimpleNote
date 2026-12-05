@@ -49,6 +49,8 @@ if(Git_FOUND)
         set(CIMPLENOTE_GIT_SHA "unknown")
     endif()
 endif()
+# Throwaway: force a dirty marker onto a clean tree.
+set(CIMPLENOTE_GIT_SHA "${CIMPLENOTE_GIT_SHA}-dirty")
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cimplenote_build_id.h.in"
     "${CMAKE_CURRENT_BINARY_DIR}/cimplenote_build_id.h"
