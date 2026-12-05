@@ -19,15 +19,17 @@
 typedef CTFontRef (*CreateDescFn)(CTFontDescriptorRef, CGFloat, const CGAffineTransform *);
 
 static CTFontDescriptorRef descriptor = NULL;
+static int ready = 0;
+
+static CreateDescFn real_create(void)
+{
+    return (CreateDescFn)dlsym(RTLD_NEXT, "CTFontCreateWithFontDescriptor");
+}
 
 static CTFontRef only_font(CGFloat size)
 {
-    CreateDescFn real;
-    if (descriptor == NULL) {
-        return NULL;
-    }
-    real = (CreateDescFn)dlsym(RTLD_NEXT, "CTFontCreateWithFontDescriptor");
-    if (real == NULL) {
+    CreateDescFn real = real_create();
+    if (descriptor == NULL || real == NULL) {
         return NULL;
     }
     if (size <= 0.0) {
@@ -56,6 +58,7 @@ __attribute__((constructor)) static void load_only_font(void)
     }
     CFRelease(url);
     CFRelease(string);
+    ready = 1;
 }
 
 static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
@@ -67,6 +70,14 @@ static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransfo
 
 static CTFontRef fake_desc(CTFontDescriptorRef requested, CGFloat size, const CGAffineTransform *matrix)
 {
+    CreateDescFn real;
+    if (!ready) {
+        real = real_create();
+        if (real == NULL) {
+            return NULL;
+        }
+        return real(requested, size, matrix);
+    }
     (void)requested;
     (void)matrix;
     return only_font(size);

@@ -393,14 +393,16 @@ jobs:
           # no-Latin file. The test still does not call setFont.
           nolatin_file="${RUNNER_TEMP}/nolatin.ttf"
           cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${nolatin_file}"
-          clang -dynamiclib \
+          clang -dynamiclib -arch arm64 \
             -framework CoreFoundation -framework CoreText \
             "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/only_nolatin.c" \
             -o "${RUNNER_TEMP}/only_nolatin.dylib"
-          CIMPLENOTE_ONLY_FONT="${nolatin_file}" \
-            DYLD_INSERT_LIBRARIES="${RUNNER_TEMP}/only_nolatin.dylib" \
-            QT_QPA_FONTDIR="$(dirname "${nolatin_file}")" \
+          export CIMPLENOTE_ONLY_FONT="${nolatin_file}"
+          export QT_QPA_FONTDIR="${RUNNER_TEMP}"
+          DYLD_INSERT_LIBRARIES="${RUNNER_TEMP}/only_nolatin.dylib" \
             ctest --preset macos-release --output-on-failure --verbose
+          unset DYLD_INSERT_LIBRARIES
+          unset CIMPLENOTE_ONLY_FONT
           app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
           if [ -z "${app}" ] || [ ! -x "${app}" ]; then
