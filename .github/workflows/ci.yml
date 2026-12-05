@@ -97,6 +97,8 @@ jobs:
             fi
             exit 1
           fi
+          echo "M3 really dirty tree, SHA is not forced"
+          echo dirty > "${GITHUB_WORKSPACE}/really-dirty.txt"
           cmake --preset linux-debug
           cmake --build --preset linux-debug
           ctest --preset linux-debug --output-on-failure --verbose
