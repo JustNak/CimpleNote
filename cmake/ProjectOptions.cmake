@@ -24,7 +24,6 @@ function(cimplenote_configure_target target)
             -Wextra
             -Wpedantic
             -Wconversion
-            -Wshadow
             -Werror)
     endif()
 
