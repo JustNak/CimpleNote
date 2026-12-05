@@ -37,11 +37,11 @@ Teardown for this short process is the process exiting. If a run is still alive,
 
 Run doctor before the first drive and again after a drive that fails.
 
-1. The work tree is clean. `git status --porcelain=v1 -z` must be empty after ignoring paths under `verify-out/`. `-z` is required because a path with a space is quoted without it, and the quotes make a `verify-out/` path look dirty. If the tree is dirty, doctor fails with `FAIL doctor: working tree is dirty` and does not create `verify-out/<HEAD>/`.
+1. The work tree is clean. `git status --porcelain=v1 -z --ignored` and `git ls-files -v -z` must show no dirty path. `-z` is required because a path with a space is quoted without it, and the quotes make a `verify-out/` path look dirty. An ignored file is dirty. A skip-worktree (`S`) or assume-unchanged (lowercase tag) file is dirty. Paths under `verify-out/` stay clean. `build/`, `artifacts/`, `.qt/`, and `aqtinstall.log` also stay clean: those are the generated paths this repository gitignores, and CMake creates `build/` before it can read git status, so counting it would bake `-dirty` on every configure. Every other ignored path, including editor files, is dirty. If `git status` or `git ls-files` errors, doctor prints `FAIL doctor: git status failed`, treats the tree as dirty, and does not create `verify-out/<HEAD>/`. If the tree is dirty, doctor fails with `FAIL doctor: working tree is dirty` and does not create `verify-out/<HEAD>/`.
 2. `build/linux-debug/src/app/CimpleNote` exists and is executable. A missing binary fails with `FAIL doctor: binary does not exist: <path>`. This check runs after configure and build, including when those commands fail, so the missing-binary result is reachable.
 3. `./build/linux-debug/src/app/CimpleNote --version` exits 0 without a display. It is implemented with `QCoreApplication` before `QApplication`, and it still exits 0 when `QT_QPA_PLATFORM=not-a-platform`. The line is `CimpleNote <qt> git <sha>`.
 4. `<qt>` matches `6.12.` followed by a number.
-5. `<sha>` equals `git rev-parse HEAD` and is 40 hex digits. `unknown` fails with `FAIL doctor: --version git SHA is unknown`. A `-dirty` suffix fails with `FAIL doctor: --version git SHA carries a dirty marker`. The SHA is captured at configure time, so reconfigure after a new commit before trusting doctor.
+5. `<sha>` equals `git rev-parse HEAD` and is 40 hex digits. `unknown` fails with `FAIL doctor: --version git SHA is unknown`. A `-dirty` suffix fails with `FAIL doctor: --version git SHA carries a dirty marker`. The SHA is captured at configure time, so reconfigure after a new commit before trusting doctor. A failed `git status` or `git ls-files` at configure time bakes `unknown`, not `<sha>-dirty`.
 
 ## Drive
 

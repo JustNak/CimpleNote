@@ -12,8 +12,12 @@ update wins per check, and the recoverable set must be empty. The last of
 ``-fno-omit-frame-pointer``.
 
 ``-w``, ``-Wno-everything``, ``-Wno-error*``, and ``-Wno-`` of all, extra,
-pedantic, conversion, or shadow fail anywhere on the line. The literal
-required flags must still be present.
+pedantic, conversion, or shadow fail anywhere on the line, including when
+CMake places ``CMAKE_CXX_FLAGS`` ahead of ``-Wall``. The literal required
+flags must still be present.
+
+``-Wno-error=deprecated-declarations`` is rejected on purpose. The rule is
+every ``-Wno-error*`` token, not an allowlist of the required groups.
 
 ``@file``, ``-Xclang``, and ``-Xclang=...`` fail closed. An entry whose
 arguments and command both exist must parse to the same argv. A side that
@@ -114,6 +118,11 @@ def classify_sanitizer(token):
 
 
 def forbidden_warning(token):
+    """Reject a warning suppression wherever it sits on the line.
+
+    ``-Wno-error=deprecated-declarations`` matches ``-Wno-error*`` and is
+    rejected by design, the same as ``-Wno-error=unused-variable``.
+    """
     if token in ("-w", "-Wno-everything"):
         return True
     if token.startswith("-Wno-error"):

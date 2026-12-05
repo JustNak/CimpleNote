@@ -13,22 +13,39 @@ first_executable() {
   done < <(find "${root}" -type f -name "${name}")
 }
 
-# Dirty when git status --porcelain=v1 -z has a path other than verify-out/.
-# -z keeps spaces intact. Porcelain without -z quotes those paths, and a
-# quoted verify-out path does not match the verify-out/ prefix.
-# Returns 0 when dirty, 1 when clean. Ignored files are not listed.
+# Dirty when git status --porcelain=v1 -z --ignored has a path that is not
+# allowed, or when git ls-files -v -z shows skip-worktree (S) or
+# assume-unchanged (lowercase tag) on a path that is not allowed. -z keeps
+# spaces intact. Porcelain without -z quotes those paths, and a quoted
+# verify-out path does not match the verify-out/ prefix.
+# Allowed: verify-out/, plus the generated paths this repo gitignores so a
+# configure is not dirty just because CMake created build/ or CI unpacked
+# .qt/: build/, artifacts/, .qt/, and aqtinstall.log. Every other ignored
+# path is dirty.
+# Returns 0 when dirty, 1 when clean.
 # A rename or copy is two NUL records; the original path is checked too.
+# A git status or git ls-files error prints "FAIL doctor: git status failed"
+# and returns dirty. The caller still prints the dirty FAIL line.
 doctor_tree_is_dirty() {
   local root="$1"
   local entry=""
   local path=""
   local xy=""
+  local tag=""
   local expect_orig=0
   local dirty=0
   local status_file=""
+  local ls_file=""
   status_file="$(mktemp)"
-  if ! git -C "${root}" status --porcelain=v1 -z >"${status_file}"; then
-    rm -f "${status_file}"
+  ls_file="$(mktemp)"
+  if ! git -C "${root}" status --porcelain=v1 -z --ignored >"${status_file}"; then
+    rm -f "${status_file}" "${ls_file}"
+    echo "FAIL doctor: git status failed"
+    return 0
+  fi
+  if ! git -C "${root}" ls-files -v -z >"${ls_file}"; then
+    rm -f "${status_file}" "${ls_file}"
+    echo "FAIL doctor: git status failed"
     return 0
   fi
   while IFS= read -r -d '' entry || [ -n "${entry}" ]; do
@@ -51,11 +68,27 @@ doctor_tree_is_dirty() {
       esac
     fi
     case "${path}" in
-      verify-out|verify-out/*) ;;
+      verify-out|verify-out/*|build|build/*|artifacts|artifacts/*|.qt|.qt/*|aqtinstall.log) ;;
       *) dirty=1 ;;
     esac
   done < "${status_file}"
-  rm -f "${status_file}"
+  while IFS= read -r -d '' entry || [ -n "${entry}" ]; do
+    if [ -z "${entry}" ] || [ "${#entry}" -lt 2 ] || [ "${entry:1:1}" != " " ]; then
+      dirty=1
+      continue
+    fi
+    tag="${entry:0:1}"
+    path="${entry:2}"
+    case "${path}" in
+      verify-out|verify-out/*|build|build/*|artifacts|artifacts/*|.qt|.qt/*|aqtinstall.log) continue ;;
+    esac
+    # H is a normal cached file. S is skip-worktree. Lowercase is
+    # assume-unchanged. Any other tag is dirty as well.
+    if [ "${tag}" != "H" ]; then
+      dirty=1
+    fi
+  done < "${ls_file}"
+  rm -f "${status_file}" "${ls_file}"
   if [ "${expect_orig}" -eq 1 ] || [ "${dirty}" -eq 1 ]; then
     return 0
   fi

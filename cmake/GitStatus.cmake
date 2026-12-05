@@ -1,8 +1,56 @@
-# git status --porcelain=v1 -z, read back as hex so the NUL separators survive.
-# CMake's execute_process OUTPUT_VARIABLE drops NUL bytes. file(READ HEX) does not.
-# A record is "XY PATH" and a rename or copy is followed by the original path.
-# Dirty unless every path is verify-out or verify-out/<rest>. Anything the
-# parser cannot classify is dirty.
+# git status --porcelain=v1 -z --ignored, and git ls-files -v -z, read back as
+# hex so the NUL separators survive. CMake's execute_process OUTPUT_VARIABLE
+# drops NUL bytes. file(READ HEX) does not.
+#
+# A status record is "XY PATH". A rename or copy is followed by the original
+# path. An ignored record is "!! PATH". A ls-files -v record is "<tag> PATH".
+# Tag H is a normal cached file. Tag S is skip-worktree. A lowercase tag is
+# assume-unchanged. Anything other than H is dirty.
+#
+# Dirty unless every path is allowed. Allowed paths are verify-out/ and the
+# generated directories this repository gitignores, which exist before or
+# during configure: build/, artifacts/, .qt/, and aqtinstall.log. Counting
+# those would bake "<sha>-dirty" on every configure. Any other ignored path
+# is dirty. Anything the parser cannot classify is dirty. A failed git status
+# or git ls-files bakes the SHA "unknown" (see
+# cimplenote_git_sha_from_inspection), not "<sha>-dirty".
+
+include_guard(GLOBAL)
+
+function(cimplenote_path_hex_is_allowed path_hex out_var)
+    # Exact names, then the same names with a trailing slash, as lowercase hex.
+    set(allowed_exact
+        "7665726966792d6f7574"          # verify-out
+        "6275696c64"                    # build
+        "617274696661637473"            # artifacts
+        "2e7174"                        # .qt
+        "617174696e7374616c6c2e6c6f67"  # aqtinstall.log
+    )
+    set(allowed_prefix
+        "7665726966792d6f75742f"  # verify-out/
+        "6275696c642f"            # build/
+        "6172746966616374732f"    # artifacts/
+        "2e71742f"                # .qt/
+    )
+    foreach(exact IN LISTS allowed_exact)
+        if(path_hex STREQUAL "${exact}")
+            set("${out_var}" 1 PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    string(LENGTH "${path_hex}" path_len)
+    foreach(prefix_hex IN LISTS allowed_prefix)
+        string(LENGTH "${prefix_hex}" slash_len)
+        if(path_len GREATER_EQUAL slash_len)
+            string(SUBSTRING "${path_hex}" 0 "${slash_len}" prefix)
+            if(prefix STREQUAL "${prefix_hex}")
+                set("${out_var}" 1 PARENT_SCOPE)
+                return()
+            endif()
+        endif()
+    endforeach()
+    set("${out_var}" 0 PARENT_SCOPE)
+endfunction()
 
 function(cimplenote_porcelain_z_is_dirty hex out_var)
     string(TOLOWER "${hex}" hex)
@@ -15,9 +63,6 @@ function(cimplenote_porcelain_z_is_dirty hex out_var)
     set(dirty 0)
     set(index 0)
     set(pending_orig 0)
-    # "verify-out" and "verify-out/" as lowercase hex.
-    set(verify_out_hex "7665726966792d6f7574")
-    set(verify_out_slash_hex "7665726966792d6f75742f")
     while(index LESS hex_len)
         set(record "")
         set(found 0)
@@ -56,23 +101,12 @@ function(cimplenote_porcelain_z_is_dirty hex out_var)
                 continue()
             endif()
             string(SUBSTRING "${record}" 6 -1 path_hex)
+            # R or C: the next NUL record is the original path.
             if(xy0 STREQUAL "52" OR xy0 STREQUAL "43")
                 set(pending_orig 1)
             endif()
         endif()
-        set(allowed 0)
-        if(path_hex STREQUAL "${verify_out_hex}")
-            set(allowed 1)
-        else()
-            string(LENGTH "${path_hex}" path_len)
-            string(LENGTH "${verify_out_slash_hex}" slash_len)
-            if(path_len GREATER_EQUAL slash_len)
-                string(SUBSTRING "${path_hex}" 0 "${slash_len}" prefix)
-                if(prefix STREQUAL "${verify_out_slash_hex}")
-                    set(allowed 1)
-                endif()
-            endif()
-        endif()
+        cimplenote_path_hex_is_allowed("${path_hex}" allowed)
         if(NOT allowed)
             set(dirty 1)
         endif()
@@ -81,4 +115,86 @@ function(cimplenote_porcelain_z_is_dirty hex out_var)
         set(dirty 1)
     endif()
     set("${out_var}" "${dirty}" PARENT_SCOPE)
+endfunction()
+
+function(cimplenote_ls_files_v_is_dirty hex out_var)
+    string(TOLOWER "${hex}" hex)
+    string(LENGTH "${hex}" hex_len)
+    math(EXPR remainder "${hex_len} % 2")
+    if(NOT remainder EQUAL 0)
+        set("${out_var}" 1 PARENT_SCOPE)
+        return()
+    endif()
+    set(dirty 0)
+    set(index 0)
+    while(index LESS hex_len)
+        set(record "")
+        set(found 0)
+        while(index LESS hex_len)
+            string(SUBSTRING "${hex}" "${index}" 2 byte)
+            math(EXPR index "${index} + 2")
+            if(byte STREQUAL "00")
+                set(found 1)
+                break()
+            endif()
+            string(APPEND record "${byte}")
+        endwhile()
+        if(NOT found)
+            if(NOT record STREQUAL "")
+                set(dirty 1)
+            endif()
+            break()
+        endif()
+        if(record STREQUAL "")
+            set(dirty 1)
+            continue()
+        endif()
+        string(LENGTH "${record}" rec_len)
+        # tag, space, and at least one path byte.
+        if(rec_len LESS 6)
+            set(dirty 1)
+            continue()
+        endif()
+        string(SUBSTRING "${record}" 0 2 tag)
+        string(SUBSTRING "${record}" 2 2 separator)
+        if(NOT separator STREQUAL "20")
+            set(dirty 1)
+            continue()
+        endif()
+        string(SUBSTRING "${record}" 4 -1 path_hex)
+        cimplenote_path_hex_is_allowed("${path_hex}" allowed)
+        if(allowed)
+            continue()
+        endif()
+        # H is a normal cached file. S is skip-worktree. A lowercase tag is
+        # assume-unchanged. Every other tag is dirty too.
+        if(NOT tag STREQUAL "48")
+            set(dirty 1)
+        endif()
+    endwhile()
+    set("${out_var}" "${dirty}" PARENT_SCOPE)
+endfunction()
+
+# rev_ok is false when rev-parse did not return 40 hex digits.
+# status_rc and ls_rc are the execute_process results. Non-zero bakes unknown.
+function(cimplenote_git_sha_from_inspection rev_ok sha_raw status_rc ls_rc status_hex ls_hex out_var)
+    if(NOT rev_ok)
+        set("${out_var}" "unknown" PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT status_rc EQUAL 0)
+        set("${out_var}" "unknown" PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT ls_rc EQUAL 0)
+        set("${out_var}" "unknown" PARENT_SCOPE)
+        return()
+    endif()
+    cimplenote_porcelain_z_is_dirty("${status_hex}" status_dirty)
+    cimplenote_ls_files_v_is_dirty("${ls_hex}" ls_dirty)
+    if(status_dirty OR ls_dirty)
+        set("${out_var}" "${sha_raw}-dirty" PARENT_SCOPE)
+    else()
+        set("${out_var}" "${sha_raw}" PARENT_SCOPE)
+    endif()
 endfunction()

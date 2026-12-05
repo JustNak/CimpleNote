@@ -81,11 +81,19 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          if doctor_tree_is_dirty "${GITHUB_WORKSPACE}"; then
+          set +e
+          dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
+          dirty_status=$?
+          set -e
+          if [ -n "${dirty_report}" ]; then
+            printf '%s\n' "${dirty_report}"
+          fi
+          if [ "${dirty_status}" -eq 0 ]; then
             echo "FAIL doctor: working tree is dirty"
-            head_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
-            if [ -e "${GITHUB_WORKSPACE}/verify-out/${head_sha}" ]; then
-              echo "FAIL doctor wrote verify-out/${head_sha} from a dirty tree"
+            if head_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD 2>/dev/null)"; then
+              if [ -e "${GITHUB_WORKSPACE}/verify-out/${head_sha}" ]; then
+                echo "FAIL doctor wrote verify-out/${head_sha} from a dirty tree"
+              fi
             fi
             exit 1
           fi

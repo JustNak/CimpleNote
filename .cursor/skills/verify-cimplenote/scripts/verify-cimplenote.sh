@@ -39,7 +39,7 @@ EVIDENCE=""
 # PIDs this script backgrounded. Smoke and ctest are waited on, so this stays empty.
 PIDS=()
 APP="${ROOT}/build/linux-debug/src/app/CimpleNote"
-HEAD="$(git -C "${ROOT}" rev-parse HEAD)"
+HEAD=""
 
 log() {
   printf '%s\n' "$*" | tee -a "${LOG}"
@@ -124,11 +124,30 @@ doctor() {
   return "${failed}"
 }
 
-if doctor_tree_is_dirty "${ROOT}"; then
+set +e
+dirty_report="$(doctor_tree_is_dirty "${ROOT}" 2>&1)"
+dirty_status=$?
+set -e
+if [ -n "${dirty_report}" ]; then
+  log "${dirty_report}"
+fi
+if [ "${dirty_status}" -eq 0 ]; then
   log "FAIL doctor: working tree is dirty"
-  if [ -e "${ROOT}/verify-out/${HEAD}" ]; then
+  set +e
+  HEAD="$(git -C "${ROOT}" rev-parse HEAD 2>/dev/null)"
+  set -e
+  if [ -n "${HEAD}" ] && [ -e "${ROOT}/verify-out/${HEAD}" ]; then
     log "FAIL doctor wrote verify-out/${HEAD} from a dirty tree"
   fi
+  exit 1
+fi
+set +e
+HEAD="$(git -C "${ROOT}" rev-parse HEAD 2>/dev/null)"
+head_status=$?
+set -e
+if [ "${head_status}" -ne 0 ] || [ -z "${HEAD}" ]; then
+  log "FAIL doctor: git status failed"
+  log "FAIL doctor: working tree is dirty"
   exit 1
 fi
 

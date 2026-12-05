@@ -1,7 +1,10 @@
-# Git is optional at configure time. A missing git, or a rev-parse that is
-# not 40 hex digits, bakes the literal SHA "unknown". Doctor rejects that.
-# A dirty work tree (verify-out/ excluded) bakes "<sha>-dirty". Doctor
-# rejects the marker. Configure itself still succeeds.
+# Git is optional at configure time. A missing git, a rev-parse that is not
+# 40 hex digits, or a failed git status / git ls-files bakes the literal SHA
+# "unknown". Doctor rejects that. A failed status does not bake "<sha>-dirty".
+# A dirty work tree bakes "<sha>-dirty". Ignored files and skip-worktree or
+# assume-unchanged files count. verify-out/, build/, artifacts/, .qt/, and
+# aqtinstall.log do not: build/ exists before this check runs.
+# Doctor rejects the marker. Configure itself still succeeds.
 set(CIMPLENOTE_GIT_SHA "unknown")
 find_package(Git QUIET)
 if(Git_FOUND)
@@ -11,38 +14,48 @@ if(Git_FOUND)
         OUTPUT_VARIABLE CIMPLENOTE_GIT_SHA_RAW
         OUTPUT_STRIP_TRAILING_WHITESPACE
         ERROR_QUIET
-        RESULT_VARIABLE CIMPLENOTE_GIT_STATUS)
+        RESULT_VARIABLE CIMPLENOTE_GIT_REV_STATUS)
     string(LENGTH "${CIMPLENOTE_GIT_SHA_RAW}" CIMPLENOTE_GIT_SHA_LENGTH)
-    if(CIMPLENOTE_GIT_STATUS EQUAL 0
+    set(CIMPLENOTE_GIT_REV_OK 0)
+    if(CIMPLENOTE_GIT_REV_STATUS EQUAL 0
         AND CIMPLENOTE_GIT_SHA_LENGTH EQUAL 40
         AND CIMPLENOTE_GIT_SHA_RAW MATCHES "^[0-9a-fA-F]+$")
-        set(CIMPLENOTE_GIT_SHA "${CIMPLENOTE_GIT_SHA_RAW}")
-        # porcelain=v1 -z. OUTPUT_VARIABLE strips NUL, so the bytes go to a
-        # file and come back as hex. A quoted path under verify-out/ is not
-        # dirty; only a path outside that directory is.
-        set(CIMPLENOTE_GIT_STATUS_FILE "${CMAKE_BINARY_DIR}/cimplenote-git-status.z")
-        execute_process(
-            COMMAND "${GIT_EXECUTABLE}" status --porcelain=v1 -z
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-            OUTPUT_FILE "${CIMPLENOTE_GIT_STATUS_FILE}"
-            ERROR_QUIET
-            RESULT_VARIABLE CIMPLENOTE_GIT_PORCELAIN_STATUS)
-        set(CIMPLENOTE_GIT_DIRTY TRUE)
-        if(CIMPLENOTE_GIT_PORCELAIN_STATUS EQUAL 0)
-            file(READ "${CIMPLENOTE_GIT_STATUS_FILE}" CIMPLENOTE_GIT_PORCELAIN_HEX HEX)
-            include("${CMAKE_SOURCE_DIR}/cmake/GitStatus.cmake")
-            cimplenote_porcelain_z_is_dirty(
-                "${CIMPLENOTE_GIT_PORCELAIN_HEX}" CIMPLENOTE_GIT_DIRTY_NUM)
-            if(CIMPLENOTE_GIT_DIRTY_NUM EQUAL 0)
-                set(CIMPLENOTE_GIT_DIRTY FALSE)
-            endif()
-        endif()
-        if(CIMPLENOTE_GIT_DIRTY)
-            set(CIMPLENOTE_GIT_SHA "${CIMPLENOTE_GIT_SHA_RAW}-dirty")
-        endif()
-    else()
-        set(CIMPLENOTE_GIT_SHA "unknown")
+        set(CIMPLENOTE_GIT_REV_OK 1)
     endif()
+    # porcelain=v1 -z --ignored and ls-files -v -z. OUTPUT_VARIABLE strips
+    # NUL, so the bytes go to a file and come back as hex. A path under
+    # verify-out/ is not dirty; any other path is, including ignored files.
+    set(CIMPLENOTE_GIT_STATUS_FILE "${CMAKE_BINARY_DIR}/cimplenote-git-status.z")
+    set(CIMPLENOTE_GIT_LS_FILES_FILE "${CMAKE_BINARY_DIR}/cimplenote-git-ls-files.z")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" status --porcelain=v1 -z --ignored
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_FILE "${CIMPLENOTE_GIT_STATUS_FILE}"
+        ERROR_QUIET
+        RESULT_VARIABLE CIMPLENOTE_GIT_PORCELAIN_STATUS)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" ls-files -v -z
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_FILE "${CIMPLENOTE_GIT_LS_FILES_FILE}"
+        ERROR_QUIET
+        RESULT_VARIABLE CIMPLENOTE_GIT_LS_FILES_STATUS)
+    set(CIMPLENOTE_GIT_PORCELAIN_HEX "")
+    set(CIMPLENOTE_GIT_LS_FILES_HEX "")
+    if(EXISTS "${CIMPLENOTE_GIT_STATUS_FILE}")
+        file(READ "${CIMPLENOTE_GIT_STATUS_FILE}" CIMPLENOTE_GIT_PORCELAIN_HEX HEX)
+    endif()
+    if(EXISTS "${CIMPLENOTE_GIT_LS_FILES_FILE}")
+        file(READ "${CIMPLENOTE_GIT_LS_FILES_FILE}" CIMPLENOTE_GIT_LS_FILES_HEX HEX)
+    endif()
+    include("${CMAKE_SOURCE_DIR}/cmake/GitStatus.cmake")
+    cimplenote_git_sha_from_inspection(
+        "${CIMPLENOTE_GIT_REV_OK}"
+        "${CIMPLENOTE_GIT_SHA_RAW}"
+        "${CIMPLENOTE_GIT_PORCELAIN_STATUS}"
+        "${CIMPLENOTE_GIT_LS_FILES_STATUS}"
+        "${CIMPLENOTE_GIT_PORCELAIN_HEX}"
+        "${CIMPLENOTE_GIT_LS_FILES_HEX}"
+        CIMPLENOTE_GIT_SHA)
 endif()
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cimplenote_build_id.h.in"

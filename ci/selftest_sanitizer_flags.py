@@ -166,6 +166,42 @@ def main():
             lambda tokens: ["-w"] + tokens,
         )
 
+        def before_wall(tokens, flag):
+            rewritten = []
+            for token in tokens:
+                if token == "-Wall":
+                    rewritten.append(flag)
+                rewritten.append(token)
+            return rewritten
+
+        # -Wno-error* fails in front of -Wall. deprecated-declarations is
+        # rejected by design: the rule is every -Wno-error* token.
+        token_case(
+            workspace,
+            directory,
+            failures,
+            "wno-error-unused-before-wall",
+            "-Wno-error=unused-variable",
+            lambda tokens: before_wall(tokens, "-Wno-error=unused-variable"),
+        )
+        token_case(
+            workspace,
+            directory,
+            failures,
+            "wno-error-deprecated-before-wall",
+            "-Wno-error=deprecated-declarations",
+            lambda tokens: before_wall(tokens, "-Wno-error=deprecated-declarations"),
+        )
+        # CMAKE_CXX_FLAGS is emitted after the compiler and before -Wall.
+        token_case(
+            workspace,
+            directory,
+            failures,
+            "cmake-cxx-flags-w",
+            "-w",
+            lambda tokens: [tokens[0], "-w", *tokens[1:]],
+        )
+
         # The second entry is the good command plus @neg.rsp and nothing else.
         extra = command_entry(workspace, TU, good_tokens() + ["@neg.rsp"])
         path = write_db(directory, "duplicate-at-file", database(workspace, good_tokens(), extra))
