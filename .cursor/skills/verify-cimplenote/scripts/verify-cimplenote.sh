@@ -154,14 +154,13 @@ fi
 log "code head ${HEAD}"
 log "fresh build dir ${ROOT}/build/linux-debug"
 rm -rf "${ROOT}/build/linux-debug"
-log "cmake configure linux-debug"
+log "cmake workflow linux-debug"
 set +e
-cmake --preset linux-debug
-configure_status=$?
-log "cmake build linux-debug"
-cmake --build --preset linux-debug
-build_status=$?
+cmake --workflow --preset linux-debug
+workflow_status=$?
 set -e
+configure_status=${workflow_status}
+build_status=${workflow_status}
 log "configure_status=${configure_status}"
 log "build_status=${build_status}"
 

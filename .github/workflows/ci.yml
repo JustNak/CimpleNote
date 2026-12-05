@@ -223,7 +223,7 @@ jobs:
           $env:CMAKE_PREFIX_PATH = $prefix
           $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
           cmake --workflow --preset windows-release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { Write-Host "FAIL cmake --workflow --preset windows-release exit $LASTEXITCODE"; exit $LASTEXITCODE }
           ctest --preset windows-release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $app = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter CimpleNote.exe | Select-Object -First 1
