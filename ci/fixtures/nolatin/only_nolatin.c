@@ -1,6 +1,8 @@
 /* Throwaway interposer. Core Text does not read QT_QPA_FONTDIR, and the
  * macOS font server still serves system faces when those files are unreadable.
  * This library makes every CTFont the face in CIMPLENOTE_ONLY_FONT.
+ * Real Core Text entry points come from dlopen of the framework: RTLD_NEXT
+ * from an inserted library returns the interposer and recurses.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreText/CoreText.h>
@@ -17,19 +19,33 @@
     }
 
 typedef CTFontRef (*CreateDescFn)(CTFontDescriptorRef, CGFloat, const CGAffineTransform *);
+typedef CTFontRef (*CreateNameFn)(CFStringRef, CGFloat, const CGAffineTransform *);
+typedef CTFontRef (*CreateUiFn)(CTFontUIFontType, CGFloat, CFStringRef);
+typedef CTFontRef (*CreateForStringFn)(CTFontRef, CFStringRef, CFRange);
 
 static CTFontDescriptorRef descriptor = NULL;
 static int ready = 0;
 static int depth = 0;
 
+static void *coretext(void)
+{
+    static void *handle = NULL;
+    if (handle == NULL) {
+        handle = dlopen("/System/Library/Frameworks/CoreText.framework/CoreText", RTLD_LAZY | RTLD_LOCAL);
+    }
+    return handle;
+}
+
 static CreateDescFn real_create(void)
 {
-    return (CreateDescFn)dlsym(RTLD_NEXT, "CTFontCreateWithFontDescriptor");
+    void *image = coretext();
+    return image == NULL ? NULL : (CreateDescFn)dlsym(image, "CTFontCreateWithFontDescriptor");
 }
 
 static CTFontRef only_font(CGFloat size)
 {
     CreateDescFn real = real_create();
+    CTFontRef font;
     if (descriptor == NULL || real == NULL) {
         return NULL;
     }
@@ -37,7 +53,7 @@ static CTFontRef only_font(CGFloat size)
         size = 12.0;
     }
     depth += 1;
-    CTFontRef font = real(descriptor, size, NULL);
+    font = real(descriptor, size, NULL);
     depth -= 1;
     return font;
 }
@@ -65,25 +81,11 @@ __attribute__((constructor)) static void load_only_font(void)
     ready = 1;
 }
 
-typedef CTFontRef (*CreateNameFn)(CFStringRef, CGFloat, const CGAffineTransform *);
-typedef CTFontRef (*CreateUiFn)(CTFontUIFontType, CGFloat, CFStringRef);
-
-static CTFontRef real_name(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
-{
-    CreateNameFn real = (CreateNameFn)dlsym(RTLD_NEXT, "CTFontCreateWithName");
-    return real == NULL ? NULL : real(name, size, matrix);
-}
-
-static CTFontRef real_ui(CTFontUIFontType type, CGFloat size, CFStringRef language)
-{
-    CreateUiFn real = (CreateUiFn)dlsym(RTLD_NEXT, "CTFontCreateUIFontForLanguage");
-    return real == NULL ? NULL : real(type, size, language);
-}
-
 static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransform *matrix)
 {
     if (!ready || depth > 0) {
-        return real_name(name, size, matrix);
+        CreateNameFn real = (CreateNameFn)dlsym(coretext(), "CTFontCreateWithName");
+        return real == NULL ? NULL : real(name, size, matrix);
     }
     (void)name;
     (void)matrix;
@@ -92,9 +94,8 @@ static CTFontRef fake_name(CFStringRef name, CGFloat size, const CGAffineTransfo
 
 static CTFontRef fake_desc(CTFontDescriptorRef requested, CGFloat size, const CGAffineTransform *matrix)
 {
-    CreateDescFn real;
     if (!ready || depth > 0) {
-        real = real_create();
+        CreateDescFn real = real_create();
         return real == NULL ? NULL : real(requested, size, matrix);
     }
     (void)requested;
@@ -105,13 +106,26 @@ static CTFontRef fake_desc(CTFontDescriptorRef requested, CGFloat size, const CG
 static CTFontRef fake_ui(CTFontUIFontType type, CGFloat size, CFStringRef language)
 {
     if (!ready || depth > 0) {
-        return real_ui(type, size, language);
+        CreateUiFn real = (CreateUiFn)dlsym(coretext(), "CTFontCreateUIFontForLanguage");
+        return real == NULL ? NULL : real(type, size, language);
     }
     (void)type;
     (void)language;
     return only_font(size);
 }
 
+static CTFontRef fake_for_string(CTFontRef current, CFStringRef string, CFRange range)
+{
+    if (!ready || depth > 0 || current == NULL) {
+        CreateForStringFn real = (CreateForStringFn)dlsym(coretext(), "CTFontCreateForString");
+        return real == NULL ? NULL : real(current, string, range);
+    }
+    (void)string;
+    (void)range;
+    return (CTFontRef)CFRetain(current);
+}
+
 DYLD_INTERPOSE(fake_name, CTFontCreateWithName);
 DYLD_INTERPOSE(fake_desc, CTFontCreateWithFontDescriptor);
 DYLD_INTERPOSE(fake_ui, CTFontCreateUIFontForLanguage);
+DYLD_INTERPOSE(fake_for_string, CTFontCreateForString);
