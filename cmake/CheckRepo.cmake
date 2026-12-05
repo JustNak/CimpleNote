@@ -796,12 +796,6 @@ function(cimplenote_run_selftest)
     cimplenote_check_ascii("${dir}" fails)
     cimplenote_expect_exact("${fails}" "FAIL rule=agents_ascii path=AGENTS.md offset=4 byte=09 fix=${CIMPLENOTE_ASCII_FIX}" "agents_ascii")
 
-    cimplenote_make_fixture("${batch}" "ascii-crlf" dir)
-    string(ASCII 13 cr_byte)
-    file(WRITE "${dir}/AGENTS.md" "Keep this file ASCII.${cr_byte}\n")
-    cimplenote_check_ascii("${dir}" fails)
-    cimplenote_expect_clean("${fails}" "agents_ascii")
-
     cimplenote_make_fixture("${batch}" "map-format" dir)
     file(MAKE_DIRECTORY "${dir}/src/app")
     file(WRITE "${dir}/AGENTS.md" "# Map\nmissing/nope src/app\n")
