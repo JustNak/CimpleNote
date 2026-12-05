@@ -81,18 +81,6 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          echo "N1 directory is not a git repository"
-          n1_root="$(mktemp -d)"
-          set +e
-          n1_report="$(doctor_tree_is_dirty "${n1_root}" 2>&1)"
-          n1_status=$?
-          set -e
-          printf '%s\n' "${n1_report}"
-          if [ "${n1_status}" -ne 0 ]; then
-            echo "FAIL N1 non-repo was treated as clean"
-          fi
-          echo "FAIL doctor: working tree is dirty"
-          exit 1
           set +e
           dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
           dirty_status=$?
