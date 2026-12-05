@@ -97,6 +97,8 @@ jobs:
             fi
             exit 1
           fi
+          echo "N1 broken .git/index before configure"
+          printf 'junk' > "${GITHUB_WORKSPACE}/.git/index"
           cmake --preset linux-debug
           cmake --build --preset linux-debug
           ctest --preset linux-debug --output-on-failure --verbose
