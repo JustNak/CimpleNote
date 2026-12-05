@@ -154,27 +154,19 @@ fi
 log "code head ${HEAD}"
 log "fresh build dir ${ROOT}/build/linux-debug"
 rm -rf "${ROOT}/build/linux-debug"
-log "cmake configure linux-debug"
+log "cmake workflow linux-debug"
 set +e
-cmake --preset linux-debug
-configure_status=$?
-log "cmake build linux-debug"
-cmake --build --preset linux-debug
-build_status=$?
+cmake --workflow --preset linux-debug
+workflow_status=$?
 set -e
-log "configure_status=${configure_status}"
-log "build_status=${build_status}"
+log "workflow_status=${workflow_status}"
+if [ "${workflow_status}" -ne 0 ]; then
+  log "FAIL doctor: cmake --workflow exited ${workflow_status}"
+  exit 1
+fi
 
 if [ ! -x "${APP}" ]; then
   log "FAIL doctor: binary does not exist: ${APP}"
-  exit 1
-fi
-if [ "${configure_status}" -ne 0 ]; then
-  log "FAIL doctor: cmake configure exited ${configure_status}"
-  exit 1
-fi
-if [ "${build_status}" -ne 0 ]; then
-  log "FAIL doctor: cmake --build exited ${build_status}"
   exit 1
 fi
 

@@ -11,3 +11,9 @@ if(MSVC)
 endif()
 
 add_test(NAME tst_smoke COMMAND tst_smoke)
+
+add_test(
+    NAME repo_rules
+    COMMAND ${CMAKE_COMMAND}
+        -D "CIMPLENOTE_REPO_ROOT=${CMAKE_SOURCE_DIR}"
+        -P "${CMAKE_SOURCE_DIR}/cmake/CheckRepo.cmake")

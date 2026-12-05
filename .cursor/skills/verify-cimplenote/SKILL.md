@@ -20,8 +20,7 @@ Set `CMAKE_PREFIX_PATH` to the Qt 6.12.1 `gcc_64` prefix before invoking it when
 From the repository root, with `CMAKE_PREFIX_PATH` pointing at the directory that contains `lib/cmake/Qt6`:
 
 ```sh
-cmake --preset linux-debug
-cmake --build --preset linux-debug
+cmake --workflow --preset linux-debug
 ```
 
 The binary is `build/linux-debug/src/app/CimpleNote`. Ready means an offscreen `--smoke` run exits 0 and prints exactly `CimpleNote smoke: shown title=CimpleNote`. That path shows the window and waits until it is exposed. There is no database and no seed data.
