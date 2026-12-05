@@ -81,8 +81,6 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          echo "N11 assume-unchanged README.md"
-          git -C "${GITHUB_WORKSPACE}" update-index --assume-unchanged -- README.md
           set +e
           dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
           dirty_status=$?
