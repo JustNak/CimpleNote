@@ -151,6 +151,9 @@ if [ "${head_status}" -ne 0 ] || [ -z "${HEAD}" ]; then
   exit 1
 fi
 
+log "code head ${HEAD}"
+log "fresh build dir ${ROOT}/build/linux-debug"
+rm -rf "${ROOT}/build/linux-debug"
 log "cmake configure linux-debug"
 set +e
 cmake --preset linux-debug
@@ -197,14 +200,19 @@ set -e
 
 log "CimpleNote --smoke"
 set +e
-if command -v timeout >/dev/null 2>&1; then
-  smoke_output="$(timeout 30s "${APP}" --smoke 2>"${EVIDENCE}/smoke.err")"
-  smoke_status=$?
-else
-  smoke_output="$("${APP}" --smoke 2>"${EVIDENCE}/smoke.err")"
-  smoke_status=$?
-fi
+run_bounded 30 "${APP}" --smoke >"${EVIDENCE}/smoke.out" 2>"${EVIDENCE}/smoke.err"
+smoke_status=$?
 set -e
+smoke_output="$(cat "${EVIDENCE}/smoke.out")"
+rm -f "${EVIDENCE}/smoke.out"
+if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
+  log "FAIL --smoke timed out"
+  log "doctor: rerun after failed drive"
+  if ! doctor; then
+    log "FAIL doctor: rerun after failed drive did not pass"
+  fi
+  exit 1
+fi
 {
   echo "status=${smoke_status}"
   echo "stdout=${smoke_output}"

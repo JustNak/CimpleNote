@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""One mutant compile database per sanitizer-flag case.
+"""Mutant compile databases for the sanitizer flag check.
 
-Each mutant must fail, and the failure line must name that case's token and
-translation unit. A run that exits 0, or that matches any other line, fails
-this selftest. The synthetic good database must pass. When --compile-commands
-is set, that real CMake database must pass too.
+Each mutant must fail, and the failure lines must name that case's token and
+translation unit. A run that exits 0, or that prints any other line, fails
+this selftest. The synthetic good database must pass, including when
+``-fno-sanitize-recover=all`` is placed before ``-fsanitize=address,undefined``.
+``clang++-18 -###`` confirms that order is clean. When --compile-commands is
+set, the real CMake database must pass too, and this script prints that cc1 line.
 
-When clang++-18 is on PATH, its -### output for the real flags must show the
-cc1 state this model is locked to. CIMPLENOTE_REQUIRE_CLANG=1 makes a missing
-compiler a failure.
+``-Wno-error=deprecated-declarations`` is rejected on purpose. It is a
+``-Wno-error*`` token.
+
+With every check enabled, every mutant must be killed. The script then drops
+each check in ``check_sanitizer_flags.CHECK_NAMES`` and requires the selftest
+expectations to fail, so a removed check cannot hide. ``CIMPLENOTE_MUTATION=1``
+is set only for that pass. Without ``clang++-18``, and without
+``CIMPLENOTE_REQUIRE_CLANG=1``, the translation-unit cases print SKIP and this
+script does not print PASS for them.
 """
 
 import argparse
@@ -19,23 +27,75 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 CHECKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_sanitizer_flags.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_sanitizer_flags as checker  # noqa: E402
 
 TU = "src/app/main.cpp"
+OTHERS = ("src/app/MainWindow.cpp", "tests/tst_smoke.cpp")
 
-# cc1 line from clang++-18 -### for the kit flags, with vptr removed and
-# nothing recoverable. address is not in the default recover list.
-CC1_SANITIZE = (
+# cc1 tokens observed from clang++-18 -### for the planted driver flags.
+CC1_WITH_VPTR = (
     "-fsanitize=address,alignment,array-bounds,bool,builtin,enum,"
+    "float-cast-overflow,function,integer-divide-by-zero,nonnull-attribute,"
+    "null,pointer-overflow,return,returns-nonnull-attribute,shift-base,"
+    "shift-exponent,signed-integer-overflow,unreachable,vla-bound,vptr"
+)
+CC1_RECOVER = (
+    "-fsanitize-recover=alignment,array-bounds,bool,builtin,enum,"
+    "float-cast-overflow,function,integer-divide-by-zero,nonnull-attribute,"
+    "null,pointer-overflow,returns-nonnull-attribute,shift-base,"
+    "shift-exponent,signed-integer-overflow,vla-bound"
+)
+CC1_TRAP = (
+    "-fsanitize-trap=alignment,array-bounds,bool,builtin,enum,"
     "float-cast-overflow,function,integer-divide-by-zero,nonnull-attribute,"
     "null,pointer-overflow,return,returns-nonnull-attribute,shift-base,"
     "shift-exponent,signed-integer-overflow,unreachable,vla-bound"
 )
+CC1_NAMES = (
+    "address",
+    "alignment",
+    "array-bounds",
+    "bool",
+    "builtin",
+    "enum",
+    "float-cast-overflow",
+    "function",
+    "integer-divide-by-zero",
+    "nonnull-attribute",
+    "null",
+    "pointer-overflow",
+    "return",
+    "returns-nonnull-attribute",
+    "shift-base",
+    "shift-exponent",
+    "signed-integer-overflow",
+    "unreachable",
+    "vla-bound",
+)
 
 
-def good_tokens():
+def clang_path():
+    return checker.clang_binary()
+
+
+def good_tokens(tu):
     return [
         "clang++-18",
+        "-DQT_CORE_LIB",
+        "-I/opt/qt/include",
+        "-isystem",
+        "/opt/qt/include/QtCore",
+        "-g",
+        "-std=c++20",
+        "-fdiagnostics-color=always",
+        "-MD",
+        "-MT",
+        tu + ".o",
+        "-MF",
+        tu + ".o.d",
         "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all",
         "-fno-omit-frame-pointer",
@@ -46,8 +106,11 @@ def good_tokens():
         "-Wconversion",
         "-Wshadow",
         "-Werror",
+        "-fPIC",
+        "-o",
+        tu + ".o",
         "-c",
-        "file.cpp",
+        tu,
     ]
 
 
@@ -60,20 +123,52 @@ def command_entry(workspace, tu, tokens):
 
 
 def database(workspace, main_tokens, extra_main=None):
-    entries = [command_entry(workspace, "src/app/MainWindow.cpp", good_tokens())]
+    entries = [command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp"))]
     entries.append(command_entry(workspace, TU, main_tokens))
     if extra_main is not None:
         entries.append(extra_main)
-    entries.append(command_entry(workspace, "tests/tst_smoke.cpp", good_tokens()))
+    entries.append(command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")))
     return entries
 
 
-def run_checker(db_path, workspace):
+def framed(main_lines):
+    if not main_lines:
+        main_lines = ["PASS " + TU]
+    return ["PASS src/app/MainWindow.cpp", *main_lines, "PASS tests/tst_smoke.cpp"]
+
+
+def missing_sanitizers(names):
+    return ["FAIL " + TU + " cc1 missing sanitizer " + name for name in names]
+
+
+def before_wall(tokens, flag):
+    rewritten = []
+    for token in tokens:
+        if token == "-Wall":
+            rewritten.append(flag)
+        rewritten.append(token)
+    return rewritten
+
+
+def reorder_recover(tokens):
+    flag = "-fno-sanitize-recover=all"
+    sanitizer = "-fsanitize=address,undefined"
+    body = [token for token in tokens if token != flag]
+    rewritten = []
+    for token in body:
+        if token == sanitizer:
+            rewritten.append(flag)
+        rewritten.append(token)
+    return rewritten
+
+
+def run_checker(db_path, workspace, env=None):
     proc = subprocess.run(
         [sys.executable, CHECKER, db_path, "--workspace", workspace],
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
     return proc.returncode, proc.stdout.splitlines(), proc.stderr
 
@@ -85,34 +180,155 @@ def write_db(directory, name, entries):
     return path
 
 
-def expect_case(failures, name, db_path, workspace, expected, token, tu):
-    code, actual, stderr = run_checker(db_path, workspace)
-    if stderr:
-        failures.append(name + " wrote to stderr: " + stderr)
-    if code == 0:
-        failures.append(name + " exited 0")
-    if actual != expected:
-        failures.append(name + " lines\n  expected " + repr(expected) + "\n  actual   " + repr(actual))
-        return
-    if token is not None:
-        line = "FAIL " + tu + " contains token " + token
-        if line not in actual:
-            failures.append(name + " did not name the token")
-            return
-        print("MUTANT " + token + " | " + tu + " | " + line, flush=True)
-    else:
-        print("MUTANT " + name + " | " + tu + " | " + " || ".join(actual), flush=True)
+def prepare_tree(directory):
+    for relative in ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp"):
+        os.makedirs(os.path.join(directory, os.path.dirname(relative)), exist_ok=True)
+        with open(os.path.join(directory, relative), "w", encoding="utf-8") as handle:
+            handle.write("int cimplenote_tu;\n")
+    with open(os.path.join(directory, "w.cfg"), "w", encoding="utf-8") as handle:
+        handle.write("-w\n")
+    with open(os.path.join(directory, "silence.h"), "w", encoding="utf-8") as handle:
+        handle.write("\n")
+    with open(os.path.join(directory, "neg.rsp"), "w", encoding="utf-8") as handle:
+        handle.write("-w\n")
 
 
-def token_case(workspace, directory, failures, name, token, mutate):
-    tokens = mutate(good_tokens())
-    path = write_db(directory, name, database(workspace, tokens))
-    expected = [
-        "PASS src/app/MainWindow.cpp",
-        "FAIL " + TU + " contains token " + token,
-        "PASS tests/tst_smoke.cpp",
+def build_cases(workspace):
+    base = good_tokens(TU)
+    cases = []
+
+    def add(name, tokens, main_lines, must_fail=True):
+        cases.append((name, tokens, framed(main_lines), must_fail))
+
+    def fail(token):
+        return "FAIL " + TU + " contains token " + token
+
+    def cc1(token):
+        return "FAIL " + TU + " cc1 contains token " + token
+
+    add("synthetic-good", base, [], must_fail=False)
+    add("recover-before-sanitize", reorder_recover(base), [], must_fail=False)
+
+    appended = [
+        ("omit-frame-pointer", "-fomit-frame-pointer", [
+            fail("-fomit-frame-pointer"),
+            "FAIL " + TU + " cc1 missing -mframe-pointer=all",
+            cc1("-mframe-pointer=none"),
+        ]),
+        ("sanitize-vptr", "-fsanitize=vptr", [fail("-fsanitize=vptr"), cc1(CC1_WITH_VPTR)]),
+        ("sanitize-undefined", "-fsanitize=undefined", [fail("-fsanitize=undefined"), cc1(CC1_WITH_VPTR)]),
+        ("sanitize-address-undefined-again", "-fsanitize=address,undefined", [
+            fail("-fsanitize=address,undefined"),
+            cc1(CC1_WITH_VPTR),
+        ]),
+        ("at-file", "@neg.rsp", [fail("@neg.rsp"), cc1("-w")]),
+        ("dash-w-after", "-w", [fail("-w"), cc1("-w")]),
+        ("xclang-joined", "-Xclang=-fno-sanitize=address", [
+            fail("-Xclang=-fno-sanitize=address"),
+            cc1("-fno-sanitize=address"),
+            "FAIL " + TU + " cc1 missing sanitizer address",
+        ]),
+        ("no-sanitize-address", "-fno-sanitize=address", [
+            fail("-fno-sanitize=address"),
+            "FAIL " + TU + " cc1 missing sanitizer address",
+        ]),
+        ("no-sanitize-undefined", "-fno-sanitize=undefined", [
+            fail("-fno-sanitize=undefined"),
+            *missing_sanitizers(CC1_NAMES[1:]),
+        ]),
+        ("no-sanitize-all", "-fno-sanitize=all", [
+            fail("-fno-sanitize=all"),
+            *missing_sanitizers(CC1_NAMES),
+        ]),
+        ("sanitize-recover-undefined", "-fsanitize-recover=undefined", [
+            fail("-fsanitize-recover=undefined"),
+            cc1(CC1_RECOVER),
+        ]),
+        ("Wno-everything", "-Wno-everything", [fail("-Wno-everything")]),
+        ("Wno-conversion", "-Wno-conversion", [fail("-Wno-conversion")]),
+        ("Wno-shadow", "-Wno-shadow", [fail("-Wno-shadow")]),
+        ("Wno-pedantic", "-Wno-pedantic", [fail("-Wno-pedantic")]),
+        ("Wno-extra", "-Wno-extra", [fail("-Wno-extra")]),
+        ("Wno-all", "-Wno-all", [fail("-Wno-all")]),
+        ("Wno-error", "-Wno-error", [fail("-Wno-error"), cc1("-Wno-error")]),
+        ("Wno-error-equals", "-Wno-error=conversion", [
+            fail("-Wno-error=conversion"),
+            cc1("-Wno-error=conversion"),
+        ]),
+        ("sanitize-trap", "-fsanitize-trap=undefined", [
+            fail("-fsanitize-trap=undefined"),
+            cc1(CC1_TRAP),
+        ]),
+        ("no-warnings", "--no-warnings", [fail("--no-warnings"), cc1("-w")]),
+        ("warn-no-error", "--warn-no-error", [fail("--warn-no-error"), cc1("-Wno-error")]),
+        ("wp-w", "-Wp,-w", [fail("-Wp,-w"), cc1("-w")]),
+        ("config", "--config=w.cfg", [
+            fail("--config=w.cfg"),
+            "FAIL " + TU + " clang -### exited 1 with no cc1 line",
+        ]),
+        ("include", "-include", None),
+        ("momit-leaf", "-momit-leaf-frame-pointer", [
+            fail("-momit-leaf-frame-pointer"),
+            "FAIL " + TU + " cc1 missing -mframe-pointer=all",
+            cc1("-mframe-pointer=non-leaf"),
+        ]),
     ]
-    expect_case(failures, name, path, workspace, expected, token, TU)
+    for name, token, lines in appended:
+        if name == "include":
+            add(name, base + ["-include", "silence.h"], [fail("-include"), cc1("-include")])
+            continue
+        add(name, base + [token], lines)
+
+    add("xclang-separate", base + ["-Xclang", "-fno-sanitize=address"], [
+        fail("-Xclang"),
+        cc1("-fno-sanitize=address"),
+        "FAIL " + TU + " cc1 missing sanitizer address",
+    ])
+    add("dash-w-before", ["-w", *base], [fail("-w"), fail("clang++-18")])
+    add("mllvm-asan-stack", base + ["-mllvm", "-asan-stack=0"], [fail("-mllvm"), cc1("-mllvm")])
+    add("recover-then-sanitize", base + ["-fsanitize-recover=address", "-fsanitize=address"], [
+        fail("-fsanitize-recover=address"),
+        fail("-fsanitize=address"),
+        cc1("-fsanitize-recover=address"),
+    ])
+    add("mt-werror", [token for token in base if token != "-Werror"] + ["-MT", "-Werror"], [
+        "FAIL " + TU + " missing -Werror",
+    ])
+    add("missing-werror", [token for token in base if token != "-Werror"], [
+        "FAIL " + TU + " missing -Werror",
+        "FAIL " + TU + " cc1 missing -Werror",
+    ])
+    add("missing-no-recover", [token for token in base if token != "-fno-sanitize-recover=all"], [
+        "FAIL " + TU + " missing -fno-sanitize-recover=all",
+        cc1(CC1_RECOVER),
+    ])
+    add(
+        "wno-error-unused-before-wall",
+        before_wall(base, "-Wno-error=unused-variable"),
+        [fail("-Wno-error=unused-variable"), cc1("-Wno-error=unused-variable")],
+    )
+    add(
+        "wno-error-deprecated-before-wall",
+        before_wall(base, "-Wno-error=deprecated-declarations"),
+        [
+            fail("-Wno-error=deprecated-declarations"),
+            cc1("-Wno-error=deprecated-declarations"),
+        ],
+    )
+    add("cmake-cxx-flags-w", [base[0], "-w", *base[1:]], [fail("-w"), cc1("-w")])
+    return cases
+
+
+def gcc_install_tokens():
+    try:
+        lib = subprocess.check_output(["g++", "-print-file-name=libstdc++.so"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    directory = os.path.dirname(lib)
+    if not directory or not os.path.isdir(directory):
+        return None
+    tokens = good_tokens(TU)
+    return [tokens[0], "--gcc-install-dir=" + directory, *tokens[1:]]
 
 
 def main():
@@ -121,297 +337,239 @@ def main():
     parser.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", os.getcwd()))
     args = parser.parse_args()
     failures = []
+    require = os.environ.get("CIMPLENOTE_REQUIRE_CLANG") == "1"
+    os.environ.pop("CIMPLENOTE_MUTATION", None)
+    os.environ.pop("CIMPLENOTE_DISABLE_CHECKS", None)
 
     with tempfile.TemporaryDirectory(prefix="cimplenote-flag-mutants-") as directory:
+        prepare_tree(directory)
         workspace = directory
-        appends = [
-            ("omit-frame-pointer", "-fomit-frame-pointer"),
-            ("sanitize-vptr", "-fsanitize=vptr"),
-            ("sanitize-undefined", "-fsanitize=undefined"),
-            ("sanitize-address-undefined-again", "-fsanitize=address,undefined"),
-            ("at-file", "@neg.rsp"),
-            ("dash-w-after", "-w"),
-            ("xclang-joined", "-Xclang=-fno-sanitize=address"),
-            ("xclang-separate", "-Xclang"),
-            ("no-sanitize-address", "-fno-sanitize=address"),
-            ("no-sanitize-undefined", "-fno-sanitize=undefined"),
-            ("no-sanitize-all", "-fno-sanitize=all"),
-            ("sanitize-recover-undefined", "-fsanitize-recover=undefined"),
-            ("Wno-everything", "-Wno-everything"),
-            ("Wno-conversion", "-Wno-conversion"),
-            ("Wno-shadow", "-Wno-shadow"),
-            ("Wno-pedantic", "-Wno-pedantic"),
-            ("Wno-extra", "-Wno-extra"),
-            ("Wno-all", "-Wno-all"),
-            ("Wno-error", "-Wno-error"),
-            ("Wno-error-equals", "-Wno-error=conversion"),
-            ("sanitize-trap", "-fsanitize-trap=undefined"),
-        ]
-        for name, token in appends:
-            token_case(
-                workspace,
-                directory,
-                failures,
-                name,
-                token,
-                lambda tokens, token=token: tokens + [token],
-            )
 
-        token_case(
-            workspace,
-            directory,
-            failures,
-            "dash-w-before",
-            "-w",
-            lambda tokens: ["-w"] + tokens,
-        )
+        structural = []
 
-        def before_wall(tokens, flag):
-            rewritten = []
-            for token in tokens:
-                if token == "-Wall":
-                    rewritten.append(flag)
-                rewritten.append(token)
-            return rewritten
+        def remember(name, path, expected, must_fail):
+            structural.append((name, path, expected, must_fail))
 
-        # -Wno-error* fails in front of -Wall. deprecated-declarations is
-        # rejected by design: the rule is every -Wno-error* token.
-        token_case(
-            workspace,
-            directory,
-            failures,
-            "wno-error-unused-before-wall",
-            "-Wno-error=unused-variable",
-            lambda tokens: before_wall(tokens, "-Wno-error=unused-variable"),
+        missing_db = os.path.join(directory, "missing.json")
+        remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
+        invalid_db = os.path.join(directory, "invalid.json")
+        with open(invalid_db, "w", encoding="utf-8") as handle:
+            handle.write("{")
+        remember(
+            "invalid-json",
+            invalid_db,
+            ["FAIL compile database is not valid JSON " + invalid_db],
+            True,
         )
-        token_case(
-            workspace,
-            directory,
-            failures,
-            "wno-error-deprecated-before-wall",
-            "-Wno-error=deprecated-declarations",
-            lambda tokens: before_wall(tokens, "-Wno-error=deprecated-declarations"),
-        )
-        # CMAKE_CXX_FLAGS is emitted after the compiler and before -Wall.
-        token_case(
-            workspace,
-            directory,
-            failures,
-            "cmake-cxx-flags-w",
-            "-w",
-            lambda tokens: [tokens[0], "-w", *tokens[1:]],
-        )
+        empty_db = write_db(directory, "empty", [])
+        remember("empty-database", empty_db, ["FAIL empty compile database"], True)
 
-        # The second entry is the good command plus @neg.rsp and nothing else.
-        extra = command_entry(workspace, TU, good_tokens() + ["@neg.rsp"])
-        path = write_db(directory, "duplicate-at-file", database(workspace, good_tokens(), extra))
-        expect_case(
-            failures,
+        for name, path, expected, must_fail in structural:
+            code, actual, stderr = run_checker(path, workspace)
+            if stderr or code == 0 or actual != expected:
+                failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
+            else:
+                print("MUTANT " + name + " | " + path + " | " + actual[0], flush=True)
+
+        if not clang_path():
+            if require:
+                print("FAIL clang++-18 not found", flush=True)
+                return 1
+            print("SKIP clang++-18 cc1 check", flush=True)
+            if failures:
+                for item in failures:
+                    print("FAIL selftest " + item, flush=True)
+                return 1
+            print("SKIP sanitizer flag selftest", flush=True)
+            return 0
+
+        fixtures = []
+        for name, tokens, expected, must_fail in build_cases(workspace):
+            path = write_db(directory, name, database(workspace, tokens))
+            fixtures.append((name, path, expected, must_fail))
+
+        extra = command_entry(workspace, TU, good_tokens(TU) + ["@neg.rsp"])
+        path = write_db(directory, "duplicate-at-file", database(workspace, good_tokens(TU), extra))
+        fixtures.append((
             "duplicate-at-file",
             path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
+            framed([
                 "FAIL " + TU + " contains token @neg.rsp",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            "@neg.rsp",
-            TU,
-        )
+                "FAIL " + TU + " cc1 contains token -w",
+            ]),
+            True,
+        ))
 
-        dirty = good_tokens() + ["-fno-sanitize=address"]
-        clean = good_tokens()
+        clean = good_tokens(TU)
+        dirty = good_tokens(TU) + ["-fno-sanitize=address"]
         both = {
             "directory": workspace,
             "file": TU,
             "arguments": clean,
             "command": shlex.join(dirty),
         }
-        entries = [
-            command_entry(workspace, "src/app/MainWindow.cpp", good_tokens()),
-            both,
-            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens()),
-        ]
-        path = write_db(directory, "command-dirtier-than-arguments", entries)
-        expect_case(
-            failures,
+        path = write_db(
+            directory,
+            "command-dirtier-than-arguments",
+            [
+                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                both,
+                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+            ],
+        )
+        fixtures.append((
             "command-dirtier-than-arguments",
             path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
+            framed([
                 "FAIL " + TU + " contains token -fno-sanitize=address",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            "-fno-sanitize=address",
-            TU,
-        )
+                "FAIL " + TU + " cc1 missing sanitizer address",
+            ]),
+            True,
+        ))
 
         bad_arguments = {
             "directory": workspace,
             "file": TU,
             "arguments": {"not": "a list"},
-            "command": shlex.join(good_tokens()),
+            "command": shlex.join(good_tokens(TU)),
         }
-        entries = [
-            command_entry(workspace, "src/app/MainWindow.cpp", good_tokens()),
-            bad_arguments,
-            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens()),
-        ]
-        path = write_db(directory, "arguments-do-not-parse", entries)
-        expect_case(
-            failures,
+        path = write_db(
+            directory,
+            "arguments-do-not-parse",
+            [
+                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                bad_arguments,
+                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+            ],
+        )
+        fixtures.append((
             "arguments-do-not-parse",
             path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
-                "FAIL " + TU + " arguments do not parse",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            None,
-            TU,
-        )
+            framed(["FAIL " + TU + " arguments do not parse"]),
+            True,
+        ))
 
-        bad_command = {
-            "directory": workspace,
-            "file": TU,
-            "command": "clang++-18 'unterminated",
-        }
-        entries = [
-            command_entry(workspace, "src/app/MainWindow.cpp", good_tokens()),
-            bad_command,
-            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens()),
-        ]
-        path = write_db(directory, "command-does-not-parse", entries)
-        expect_case(
-            failures,
+        bad_command = {"directory": workspace, "file": TU, "command": "clang++-18 'unterminated"}
+        path = write_db(
+            directory,
+            "command-does-not-parse",
+            [
+                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                bad_command,
+                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+            ],
+        )
+        fixtures.append((
             "command-does-not-parse",
             path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
-                "FAIL " + TU + " command does not parse",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            None,
-            TU,
-        )
+            framed(["FAIL " + TU + " command does not parse"]),
+            True,
+        ))
 
-        missing_flag = [token for token in good_tokens() if token != "-Werror"]
-        path = write_db(directory, "missing-werror", database(workspace, missing_flag))
-        expect_case(
-            failures,
-            "missing-werror",
-            path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
-                "FAIL " + TU + " missing -Werror",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            None,
-            TU,
-        )
-
-        no_recover_off = [token for token in good_tokens() if token != "-fno-sanitize-recover=all"]
-        path = write_db(directory, "missing-no-recover", database(workspace, no_recover_off))
-        expect_case(
-            failures,
-            "missing-no-recover",
-            path,
-            workspace,
-            [
-                "PASS src/app/MainWindow.cpp",
-                "FAIL " + TU + " contains token -fsanitize=address,undefined",
-                "FAIL " + TU + " missing -fno-sanitize-recover=all",
-                "PASS tests/tst_smoke.cpp",
-            ],
-            "-fsanitize=address,undefined",
-            TU,
-        )
-
-        path = write_db(directory, "synthetic-good", database(workspace, good_tokens()))
-        code, actual, stderr = run_checker(path, workspace)
-        expected = [
-            "PASS src/app/MainWindow.cpp",
-            "PASS src/app/main.cpp",
-            "PASS tests/tst_smoke.cpp",
-        ]
-        if code != 0 or actual != expected or stderr:
-            failures.append("synthetic control\n  " + repr(actual) + " code " + str(code) + " " + stderr)
-        else:
-            print("CONTROL synthetic | " + " || ".join(actual), flush=True)
-
-        missing_db = os.path.join(directory, "missing.json")
-        code, actual, stderr = run_checker(missing_db, workspace)
-        expected = ["FAIL missing compile database " + missing_db]
-        if code == 0 or actual != expected or stderr:
-            failures.append("missing database\n  " + repr(actual))
-        else:
-            print("MUTANT missing-database | " + missing_db + " | " + actual[0], flush=True)
-
-        invalid_db = os.path.join(directory, "invalid.json")
-        with open(invalid_db, "w", encoding="utf-8") as handle:
-            handle.write("{")
-        code, actual, stderr = run_checker(invalid_db, workspace)
-        expected = ["FAIL compile database is not valid JSON " + invalid_db]
-        if code == 0 or actual != expected or stderr:
-            failures.append("invalid json\n  " + repr(actual))
-        else:
-            print("MUTANT invalid-json | " + invalid_db + " | " + actual[0], flush=True)
-
-        empty_db = write_db(directory, "empty", [])
-        code, actual, stderr = run_checker(empty_db, workspace)
-        if code == 0 or actual != ["FAIL empty compile database"] or stderr:
-            failures.append("empty database\n  " + repr(actual))
-        else:
-            print("MUTANT empty-database | " + empty_db + " | " + actual[0], flush=True)
-
-        unexpected = database(workspace, good_tokens())
-        unexpected.append(command_entry(workspace, "src/extra.cpp", good_tokens()))
+        unexpected = database(workspace, good_tokens(TU))
+        unexpected.append(command_entry(workspace, "src/extra.cpp", good_tokens("src/extra.cpp")))
+        # src/extra.cpp must exist or clang -### on the good TUs is unaffected.
+        # The unexpected TU is not scanned.
         path = write_db(directory, "unexpected-tu", unexpected)
-        code, actual, stderr = run_checker(path, workspace)
-        expected = [
-            "FAIL src/extra.cpp is not in the expected translation unit list",
-            "PASS src/app/MainWindow.cpp",
-            "PASS src/app/main.cpp",
-            "PASS tests/tst_smoke.cpp",
-        ]
-        if code == 0 or actual != expected or stderr:
-            failures.append("unexpected tu\n  " + repr(actual))
-        else:
-            print("MUTANT unexpected-tu | src/extra.cpp | " + actual[0], flush=True)
+        fixtures.append((
+            "unexpected-tu",
+            path,
+            [
+                "FAIL src/extra.cpp is not in the expected translation unit list",
+                "PASS src/app/MainWindow.cpp",
+                "PASS src/app/main.cpp",
+                "PASS tests/tst_smoke.cpp",
+            ],
+            True,
+        ))
 
         only_two = [
-            command_entry(workspace, TU, good_tokens()),
-            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens()),
+            command_entry(workspace, TU, good_tokens(TU)),
+            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
         ]
         path = write_db(directory, "missing-tu", only_two)
-        code, actual, stderr = run_checker(path, workspace)
-        expected = [
-            "FAIL src/app/MainWindow.cpp missing from compile database",
-            "PASS src/app/main.cpp",
-            "PASS tests/tst_smoke.cpp",
-        ]
-        if code == 0 or actual != expected or stderr:
-            failures.append("missing tu\n  " + repr(actual))
-        else:
-            print("MUTANT missing-tu | src/app/MainWindow.cpp | " + actual[0], flush=True)
+        fixtures.append((
+            "missing-tu",
+            path,
+            [
+                "FAIL src/app/MainWindow.cpp missing from compile database",
+                "PASS src/app/main.cpp",
+                "PASS tests/tst_smoke.cpp",
+            ],
+            True,
+        ))
 
-        nobody = [command_entry(workspace, "build/other.cpp", good_tokens())]
+        nobody = [command_entry(workspace, "build/other.cpp", good_tokens("build/other.cpp"))]
         path = write_db(directory, "no-tu", nobody)
-        code, actual, stderr = run_checker(path, workspace)
-        expected = [
-            "FAIL no translation units matched",
-            "FAIL src/app/MainWindow.cpp missing from compile database",
-            "FAIL src/app/main.cpp missing from compile database",
-            "FAIL tests/tst_smoke.cpp missing from compile database",
-        ]
-        if code == 0 or actual != expected or stderr:
-            failures.append("no tu\n  " + repr(actual))
-        else:
-            print("MUTANT no-tu | " + path + " | " + actual[0], flush=True)
+        fixtures.append((
+            "no-tu",
+            path,
+            [
+                "FAIL no translation units matched",
+                "FAIL src/app/MainWindow.cpp missing from compile database",
+                "FAIL src/app/main.cpp missing from compile database",
+                "FAIL tests/tst_smoke.cpp missing from compile database",
+            ],
+            True,
+        ))
+
+        gcc_tokens = gcc_install_tokens()
+        if gcc_tokens is not None:
+            path = write_db(directory, "gcc-install-dir", database(workspace, gcc_tokens))
+            fixtures.append((
+                "gcc-install-dir",
+                path,
+                framed([]),
+                False,
+            ))
+
+        killed = 0
+        mutants = []
+        for name, path, expected, must_fail in fixtures:
+            code, actual, stderr = run_checker(path, workspace)
+            if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
+                failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
+                continue
+            if must_fail:
+                killed += 1
+                mutants.append((name, path, expected))
+                print("MUTANT " + name + " | " + TU + " | " + actual[1 if actual and actual[0].startswith("PASS") else 0], flush=True)
+            else:
+                print("CONTROL " + name + " | " + " || ".join(actual), flush=True)
+        mutant_total = sum(1 for item in fixtures if item[3])
+        print("FIXTURES killed " + str(killed) + "/" + str(mutant_total), flush=True)
+        if killed != mutant_total:
+            failures.append("fixture kill count " + str(killed) + "/" + str(mutant_total))
+
+        drop_killed = 0
+        for check_name in checker.CHECK_NAMES:
+            env = os.environ.copy()
+            env["CIMPLENOTE_MUTATION"] = "1"
+            env["CIMPLENOTE_DISABLE_CHECKS"] = check_name
+            noticed = False
+            still = 0
+            for name, path, expected, must_fail in fixtures:
+                code, actual, stderr = run_checker(path, workspace, env)
+                if must_fail and code != 0:
+                    still += 1
+                if actual != expected or stderr or (must_fail and code == 0) or ((not must_fail) and code != 0):
+                    noticed = True
+            if noticed:
+                drop_killed += 1
+                print(
+                    "DROP " + check_name + " KILLED still_failing " + str(still) + "/" + str(mutant_total),
+                    flush=True,
+                )
+            else:
+                print(
+                    "DROP " + check_name + " SURVIVED still_failing " + str(still) + "/" + str(mutant_total),
+                    flush=True,
+                )
+                failures.append("check-drop survived " + check_name)
+        print(
+            "CHECK-DROPS killed " + str(drop_killed) + "/" + str(len(checker.CHECK_NAMES)),
+            flush=True,
+        )
 
     if args.compile_commands:
         code, actual, stderr = run_checker(args.compile_commands, args.workspace)
@@ -421,56 +579,10 @@ def main():
             "PASS tests/tst_smoke.cpp",
         ]
         if code != 0 or actual != expected or stderr:
-            failures.append(
-                "real compile database\n  "
-                + repr(actual)
-                + " code "
-                + str(code)
-                + " "
-                + stderr
-            )
+            failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)
         else:
             print("CONTROL real | " + args.compile_commands + " | " + " || ".join(actual), flush=True)
-
-    clang = "clang++-18"
-    require = os.environ.get("CIMPLENOTE_REQUIRE_CLANG", "") == "1"
-    if require or shutil_which(clang):
-        if not shutil_which(clang):
-            failures.append("clang++-18 not found")
-        else:
-            proc = subprocess.run(
-                [
-                    clang,
-                    "-###",
-                    "-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all",
-                    "-fno-omit-frame-pointer",
-                    "-fno-sanitize=vptr",
-                    "-x",
-                    "c++",
-                    "-c",
-                    "/dev/null",
-                    "-o",
-                    "/dev/null",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            text = proc.stdout + "\n" + proc.stderr
-            print("clang -### exit " + str(proc.returncode), flush=True)
-            for line in text.splitlines():
-                if "cc1" in line or "-fsanitize=" in line or "frame-pointer" in line:
-                    print("clang -### " + line, flush=True)
-            if CC1_SANITIZE not in text:
-                failures.append("clang -### missing " + CC1_SANITIZE)
-            if "-mframe-pointer=all" not in text:
-                failures.append("clang -### missing -mframe-pointer=all")
-            if "-fsanitize-recover=" in text or ",vptr" in text:
-                failures.append("clang -### still has recover or vptr")
-            if not failures or (CC1_SANITIZE in text and "-mframe-pointer=all" in text and ",vptr" not in text):
-                if CC1_SANITIZE in text and "-mframe-pointer=all" in text and ",vptr" not in text and "-fsanitize-recover=" not in text:
-                    print("PASS clang -### cc1 sanitizer state", flush=True)
+            print_real_cc1(args.compile_commands, failures)
 
     if failures:
         for item in failures:
@@ -480,13 +592,54 @@ def main():
     return 0
 
 
-def shutil_which(name):
-    path = os.environ.get("PATH", "")
-    for directory in path.split(os.pathsep):
-        candidate = os.path.join(directory, name)
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return ""
+def print_real_cc1(db_path, failures):
+    with open(db_path, encoding="utf-8") as handle:
+        commands = json.load(handle)
+    argv = None
+    directory = os.getcwd()
+    for entry in commands:
+        raw = entry.get("file", "")
+        if raw.replace("\\", "/").endswith("src/app/main.cpp"):
+            directory = entry.get("directory") or directory
+            if "arguments" in entry and isinstance(entry["arguments"], list):
+                argv = entry["arguments"]
+            else:
+                argv = shlex.split(entry["command"])
+            break
+    if not argv:
+        failures.append("real cc1 main.cpp missing from database")
+        return
+    proc = subprocess.run(
+        [clang_path(), "-###", *argv[1:]],
+        cwd=directory,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    text = proc.stdout + "\n" + proc.stderr
+    cc1 = ""
+    for line in text.splitlines():
+        if '"-cc1"' in line:
+            cc1 = line
+            print("clang -### " + line, flush=True)
+            break
+    if not cc1:
+        failures.append("real cc1 line missing")
+        return
+    tokens = shlex.split(cc1)
+    sanitize = [token for token in tokens if token.startswith("-fsanitize=")]
+    frame = [token for token in tokens if token.startswith("-mframe-pointer=")]
+    recover = [token for token in tokens if token.startswith("-fsanitize-recover=")]
+    trap = [token for token in tokens if token.startswith("-fsanitize-trap=")]
+    print("clang -### frame " + " ".join(frame), flush=True)
+    print("clang -### sanitize " + " ".join(sanitize), flush=True)
+    if recover or trap or "-mframe-pointer=all" not in tokens:
+        failures.append("real cc1 frame/recover/trap " + " ".join(frame + recover + trap))
+        return
+    if not sanitize or "vptr" in sanitize[0].split("=", 1)[1].split(","):
+        failures.append("real cc1 sanitize list " + " ".join(sanitize))
+        return
+    print("PASS clang -### cc1 sanitizer state", flush=True)
 
 
 if __name__ == "__main__":

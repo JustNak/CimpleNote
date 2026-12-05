@@ -46,7 +46,7 @@ CimpleNote 6.12.1 git <40-character git SHA>
 
 The version is the runtime Qt version (`qVersion()`, 6.12.x). The git SHA is `git rev-parse HEAD` at configure time. It is the SHA baked into `cimplenote_build_id.h`. `--version` is printed by `QCoreApplication` before `QApplication` is created, so it does not load a platform plugin and does not need a display.
 
-If `git` is missing, or `git rev-parse HEAD` is not 40 hex digits, configure still succeeds and the SHA is the literal `unknown`. If the work tree is dirty (`git status --porcelain` has a path other than `verify-out/`), the SHA is `<40 hex>-dirty`. Doctor fails on `unknown` and on the dirty marker.
+If `git` is missing, `git rev-parse HEAD` is not 40 hex digits, `git` writes to stderr, or `git` exits non-zero, configure still succeeds and the SHA is the literal `unknown`. If the work tree is dirty, the SHA is `<40 hex>-dirty`. Untracked and ignored paths under `verify-out/`, `build/`, `artifacts/`, `.qt/`, and `aqtinstall.log` are not dirty. A tracked change, rename, skip-worktree file, or assume-unchanged file is dirty anywhere, including under those prefixes. Ignored editor files (`.vscode/`, `.idea/`, `*.user`) stay dirty. A dirty submodule stays dirty even when `submodule.*.ignore` is `dirty`. Doctor fails on `unknown` and on the dirty marker.
 
 `CimpleNote --smoke` shows the window, waits until it is exposed, prints exactly
 

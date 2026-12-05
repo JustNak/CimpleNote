@@ -79,7 +79,9 @@ jobs:
           echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
           # shellcheck source=ci/runtime_checks.sh
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          export PYTHONDONTWRITEBYTECODE=1
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
+          bash "${GITHUB_WORKSPACE}/ci/selftest_run_bounded.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
           set +e
           dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
@@ -121,10 +123,17 @@ jobs:
           check_version_line "${version_output}" "${version_status}" "${expected_version}"
           check_version_without_display "${app}"
           echo "CimpleNote --smoke"
+          smoke_file="$(mktemp)"
           set +e
-          smoke_output="$(timeout 30s "${app}" --smoke)"
+          run_bounded 30 "${app}" --smoke >"${smoke_file}"
           smoke_status=$?
           set -e
+          smoke_output="$(cat "${smoke_file}")"
+          rm -f "${smoke_file}"
+          if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
+            echo "FAIL --smoke timed out"
+            exit 1
+          fi
           printf 'smoke_status=%s\n' "${smoke_status}"
           printf 'smoke_output=%s\n' "${smoke_output}"
           check_smoke_line "${smoke_output}" "${smoke_status}"
@@ -432,11 +441,14 @@ jobs:
           check_version_line "${version_output}" "${version_status}" "${expected_version}"
           check_version_without_display "${app}"
           echo "CimpleNote --smoke"
+          smoke_file="$(mktemp)"
           set +e
-          smoke_output="$(run_bounded 30 "${app}" --smoke)"
+          run_bounded 30 "${app}" --smoke >"${smoke_file}"
           smoke_status=$?
           set -e
-          if [ "${smoke_status}" -eq 124 ]; then
+          smoke_output="$(cat "${smoke_file}")"
+          rm -f "${smoke_file}"
+          if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
             echo "FAIL --smoke timed out"
             exit 1
           fi
@@ -494,7 +506,7 @@ jobs:
           run_bounded 30 "${app}" --smoke >"${outfile}" 2>"${errfile}"
           smoke_status=$?
           set -e
-          if [ "${smoke_status}" -eq 124 ]; then
+          if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
             echo "FAIL native cocoa --smoke timed out"
             exit 1
           fi
@@ -606,6 +618,7 @@ jobs:
           echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
           # shellcheck source=ci/runtime_checks.sh
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          export PYTHONDONTWRITEBYTECODE=1
           # Clang selects the newest installed GCC. Pin it to the g++ that
           # provides libstdc++ so the link of the compiler itself succeeds.
           gcc_dir="$(dirname "$(g++ -print-file-name=libstdc++.so)")"
@@ -650,10 +663,17 @@ jobs:
           printf 'version_output=%s\n' "${version_output}"
           expected_version="CimpleNote ${QT_VERSION} git $(git rev-parse HEAD)"
           echo "CimpleNote --smoke"
+          smoke_file="$(mktemp)"
           set +e
-          smoke_output="$(timeout 30s "${app}" --smoke)"
+          run_bounded 30 "${app}" --smoke >"${smoke_file}"
           smoke_status=$?
           set -e
+          smoke_output="$(cat "${smoke_file}")"
+          rm -f "${smoke_file}"
+          if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
+            echo "FAIL --smoke timed out"
+            smoke_status=1
+          fi
           printf 'smoke_status=%s\n' "${smoke_status}"
           printf 'smoke_output=%s\n' "${smoke_output}"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"

@@ -13,42 +13,111 @@ first_executable() {
   done < <(find "${root}" -type f -name "${name}")
 }
 
-# Dirty when git status --porcelain=v1 -z --ignored has a path that is not
-# allowed, or when git ls-files -v -z shows skip-worktree (S) or
-# assume-unchanged (lowercase tag) on a path that is not allowed. -z keeps
-# spaces intact. Porcelain without -z quotes those paths, and a quoted
-# verify-out path does not match the verify-out/ prefix.
-# Allowed: verify-out/, plus the generated paths this repo gitignores so a
-# configure is not dirty just because CMake created build/ or CI unpacked
-# .qt/: build/, artifacts/, .qt/, and aqtinstall.log. Every other ignored
-# path is dirty.
+# A git check is on unless the mutation selftest drops it.
+# CIMPLENOTE_DISABLE_GIT_CHECKS is ignored unless CIMPLENOTE_MUTATION=1.
+git_check_enabled() {
+  local name="$1"
+  if [ "${CIMPLENOTE_MUTATION:-}" != "1" ]; then
+    return 0
+  fi
+  local disabled="${CIMPLENOTE_DISABLE_GIT_CHECKS:-}"
+  case ",${disabled}," in
+    *",${name},"*) return 1 ;;
+  esac
+  return 0
+}
+
+# Write porcelain and ls-files bytes. Sets:
+#   GIT_CAPTURE_STATUS_RC, GIT_CAPTURE_LS_RC
+#   GIT_CAPTURE_STATUS_ERR_TEXT, GIT_CAPTURE_LS_ERR_TEXT
+# Exempt prefixes apply only to untracked and ignored paths. A tracked
+# change, rename, skip-worktree bit, or assume-unchanged bit is dirty
+# anywhere, including under verify-out/, build/, artifacts/, .qt/, and
+# aqtinstall.log. Ignored editor files (.vscode/, .idea/, *.user) are not
+# exempt and stay dirty. stderr or a non-zero exit fails closed.
+capture_git_records() {
+  local root="$1"
+  local status_file="$2"
+  local ls_file="$3"
+  local -a configs=()
+  local line=""
+  local key=""
+  local status_err=""
+  local ls_err=""
+  configs+=(-c submodule.recurse=false)
+  if git_check_enabled untracked-all; then
+    configs=(-c status.showUntrackedFiles=all "${configs[@]}")
+  fi
+  if git_check_enabled submodule; then
+    while IFS= read -r line; do
+      if [ -z "${line}" ]; then
+        continue
+      fi
+      key="${line%% *}"
+      key="${key%.ignore}"
+      configs+=(-c "${key}.ignore=none")
+    done < <(git -C "${root}" config --get-regexp '^submodule\..*\.ignore$' 2>/dev/null || true)
+  fi
+  status_err="$(mktemp)"
+  ls_err="$(mktemp)"
+  GIT_CAPTURE_STATUS_RC=0
+  GIT_CAPTURE_LS_RC=0
+  local -a status_cmd=(status --porcelain=v1 -z)
+  if git_check_enabled ignored; then
+    status_cmd+=(--ignored)
+  fi
+  if git_check_enabled submodule; then
+    status_cmd+=(--ignore-submodules=none)
+  fi
+  git -C "${root}" "${configs[@]}" "${status_cmd[@]}" >"${status_file}" 2>"${status_err}" || GIT_CAPTURE_STATUS_RC=$?
+  git -C "${root}" "${configs[@]}" ls-files -v -z >"${ls_file}" 2>"${ls_err}" || GIT_CAPTURE_LS_RC=$?
+  GIT_CAPTURE_STATUS_ERR_TEXT="$(cat "${status_err}")"
+  GIT_CAPTURE_LS_ERR_TEXT="$(cat "${ls_err}")"
+  rm -f "${status_err}" "${ls_err}"
+}
+
+path_is_exempt() {
+  case "$1" in
+    verify-out|verify-out/*|build|build/*|artifacts|artifacts/*|.qt|.qt/*|aqtinstall.log) return 0 ;;
+  esac
+  return 1
+}
+
 # Returns 0 when dirty, 1 when clean.
-# A rename or copy is two NUL records; the original path is checked too.
-# A git status or git ls-files error prints "FAIL doctor: git status failed"
-# and returns dirty. The caller still prints the dirty FAIL line.
+# A git status or git ls-files error, or any stderr, prints
+# "FAIL doctor: git status failed" and returns dirty.
 doctor_tree_is_dirty() {
   local root="$1"
+  local status_file=""
+  local ls_file=""
   local entry=""
   local path=""
   local xy=""
   local tag=""
   local expect_orig=0
   local dirty=0
-  local status_file=""
-  local ls_file=""
+  local tracked=0
   status_file="$(mktemp)"
   ls_file="$(mktemp)"
-  if ! git -C "${root}" status --porcelain=v1 -z --ignored >"${status_file}"; then
-    rm -f "${status_file}" "${ls_file}"
-    echo "FAIL doctor: git status failed"
-    return 0
+  capture_git_records "${root}" "${status_file}" "${ls_file}"
+  local git_failed=0
+  if git_check_enabled exit; then
+    if [ "${GIT_CAPTURE_STATUS_RC}" -ne 0 ] || [ "${GIT_CAPTURE_LS_RC}" -ne 0 ]; then
+      git_failed=1
+    fi
   fi
-  if ! git -C "${root}" ls-files -v -z >"${ls_file}"; then
+  if git_check_enabled stderr; then
+    if [ -n "${GIT_CAPTURE_STATUS_ERR_TEXT}" ] || [ -n "${GIT_CAPTURE_LS_ERR_TEXT}" ]; then
+      git_failed=1
+    fi
+  fi
+  if [ "${git_failed}" -eq 1 ]; then
     rm -f "${status_file}" "${ls_file}"
     echo "FAIL doctor: git status failed"
     return 0
   fi
   while IFS= read -r -d '' entry || [ -n "${entry}" ]; do
+    tracked=0
     if [ -z "${entry}" ]; then
       dirty=1
       continue
@@ -56,37 +125,54 @@ doctor_tree_is_dirty() {
     if [ "${expect_orig}" -eq 1 ]; then
       path="${entry}"
       expect_orig=0
+      tracked=1
     else
       if [ "${#entry}" -lt 4 ]; then
         dirty=1
         continue
       fi
-      xy="${entry:0:1}"
+      xy="${entry:0:2}"
       path="${entry:3}"
       case "${xy}" in
-        R|C) expect_orig=1 ;;
+        R?|C?) expect_orig=1 ;;
       esac
+      if [ "${xy}" = "??" ] || [ "${xy}" = "!!" ]; then
+        tracked=0
+      else
+        tracked=1
+      fi
     fi
-    case "${path}" in
-      verify-out|verify-out/*|build|build/*|artifacts|artifacts/*|.qt|.qt/*|aqtinstall.log) ;;
-      *) dirty=1 ;;
-    esac
+    if [ "${tracked}" -eq 1 ] && git_check_enabled exempt-tracked; then
+      dirty=1
+      continue
+    fi
+    if ! path_is_exempt "${path}"; then
+      dirty=1
+    fi
   done < "${status_file}"
   while IFS= read -r -d '' entry || [ -n "${entry}" ]; do
-    if [ -z "${entry}" ] || [ "${#entry}" -lt 2 ] || [ "${entry:1:1}" != " " ]; then
+    if [ -z "${entry}" ] || [ "${#entry}" -lt 3 ] || [ "${entry:1:1}" != " " ]; then
       dirty=1
       continue
     fi
     tag="${entry:0:1}"
-    path="${entry:2}"
-    case "${path}" in
-      verify-out|verify-out/*|build|build/*|artifacts|artifacts/*|.qt|.qt/*|aqtinstall.log) continue ;;
-    esac
-    # H is a normal cached file. S is skip-worktree. Lowercase is
-    # assume-unchanged. Any other tag is dirty as well.
-    if [ "${tag}" != "H" ]; then
-      dirty=1
+    if [ "${tag}" = "H" ]; then
+      continue
     fi
+    if [ "${tag}" = "S" ]; then
+      if git_check_enabled skip; then
+        dirty=1
+      fi
+      continue
+    fi
+    case "${tag}" in
+      [a-z])
+        if git_check_enabled assume; then
+          dirty=1
+        fi
+        ;;
+      *) dirty=1 ;;
+    esac
   done < "${ls_file}"
   rm -f "${status_file}" "${ls_file}"
   if [ "${expect_orig}" -eq 1 ] || [ "${dirty}" -eq 1 ]; then
@@ -95,28 +181,44 @@ doctor_tree_is_dirty() {
   return 1
 }
 
-# Run a command and return 124 when it is still alive after the limit.
-# GNU timeout is used when it exists. macOS runners do not ship it.
+# Run a command in its own session and process group.
+# On the deadline, send TERM to the group, then KILL after a 5 second grace.
+# RUN_BOUNDED_TIMED_OUT is 1 when the deadline fired. Callers must read that
+# flag. A child that exits 124 is not a timeout. Do not invoke this inside
+# $(...), which would discard the flag.
 run_bounded() {
   local seconds="$1"
   shift
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "${seconds}s" "$@"
-    return $?
-  fi
-  "$@" &
+  RUN_BOUNDED_TIMED_OUT=0
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@" &
   local pid=$!
   local elapsed=0
+  # Poll the leader, not the group. setsid() runs after the process starts,
+  # so the group id is not the pid for a few milliseconds.
   while kill -0 "${pid}" 2>/dev/null; do
     if [ "${elapsed}" -ge "${seconds}" ]; then
-      kill "${pid}" 2>/dev/null || true
+      RUN_BOUNDED_TIMED_OUT=1
+      kill -TERM -"${pid}" 2>/dev/null || true
+      local grace=0
+      while [ "${grace}" -lt 5 ]; do
+        if ! kill -0 -"${pid}" 2>/dev/null; then
+          break
+        fi
+        sleep 1
+        grace=$((grace + 1))
+      done
+      # The leader may have exited on TERM while a grandchild stayed in the
+      # group. KILL the group either way.
+      kill -KILL -"${pid}" 2>/dev/null || true
       wait "${pid}" 2>/dev/null || true
-      return 124
+      return 0
     fi
     sleep 1
     elapsed=$((elapsed + 1))
   done
-  wait "${pid}"
+  local status=0
+  wait "${pid}" 2>/dev/null || status=$?
+  return "${status}"
 }
 
 # Print every failing --version assertion. Return 0 only when all pass.
@@ -163,6 +265,8 @@ check_smoke_line() {
 }
 
 # --version is handled by QCoreApplication before any platform plugin.
+# The deadline is the same 30 second bound as the other probes. A hang sets
+# RUN_BOUNDED_TIMED_OUT and prints the timed-out line.
 check_version_without_display() {
   local app="$1"
   local status=0
@@ -171,10 +275,14 @@ check_version_without_display() {
     *e*) errexit=1 ;;
   esac
   set +e
-  QT_QPA_PLATFORM=not-a-platform "${app}" --version >/dev/null
+  run_bounded 30 env QT_QPA_PLATFORM=not-a-platform "${app}" --version >/dev/null
   status=$?
   if [ "${errexit}" -eq 1 ]; then
     set -e
+  fi
+  if [ "${RUN_BOUNDED_TIMED_OUT}" -eq 1 ]; then
+    echo "FAIL --version needs a display (platform not-a-platform timed out)"
+    return 1
   fi
   if [ "${status}" -ne 0 ]; then
     echo "FAIL --version needs a display (platform not-a-platform exit ${status})"
