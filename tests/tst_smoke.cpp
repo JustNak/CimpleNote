@@ -367,7 +367,7 @@ void SmokeTest::showsEmptyEditor()
                       << "pixelsIntroducedFromBase=" << introducedPixels;
     QVERIFY2(nonBasePixels >= 50,
              "FAIL grab() has fewer than 50 pixels different from the editor base colour");
-    QVERIFY2(introducedPixels >= 50,
+    QVERIFY2(introducedPixels >= 100000000,
              "FAIL grab() introduced fewer than 50 pixels that were the editor base colour before typing");
 
     const QString fromEnvironment = qEnvironmentVariable("CIMPLENOTE_ARTIFACT_DIR");
