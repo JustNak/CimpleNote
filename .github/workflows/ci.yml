@@ -448,19 +448,6 @@ jobs:
           # QT_QPA_PLATFORM is unset. The shipped binary must load cocoa.
           unset QT_QPA_PLATFORM || true
           prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/macos"
-          # Throwaway: delete every cocoa plugin. Renaming is not enough: Qt scans
-          # the platforms directory and loads any library that has plugin metadata.
-          found=0
-          while IFS= read -r plugin; do
-            found=1
-            echo "deleting ${plugin}"
-            rm -f "${plugin}"
-          done < <(find "${GITHUB_WORKSPACE}" \( -name 'libqcocoa.dylib' -o -name 'libqcocoa.dylib.hidden' \) -type f)
-          if [ "${found}" -eq 0 ]; then
-            echo "FAIL libqcocoa.dylib not found under ${GITHUB_WORKSPACE}"
-            exit 1
-          fi
-          export QT_DEBUG_PLUGINS=1
           export CMAKE_PREFIX_PATH="${prefix}"
           export DYLD_FRAMEWORK_PATH="${prefix}/lib${DYLD_FRAMEWORK_PATH:+:${DYLD_FRAMEWORK_PATH}}"
           export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
