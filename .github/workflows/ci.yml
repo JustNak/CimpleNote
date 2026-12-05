@@ -388,23 +388,19 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           cmake --preset macos-release
           cmake --build --preset macos-release
-          # Core Text ignores QT_QPA_FONTDIR. Point it at a no-Latin face anyway,
-          # and deny reads of the system font files so the default font cannot
-          # fall back to a Latin face.
-          nolatin_dir="${RUNNER_TEMP}/cimplenote-nolatin"
-          mkdir -p "${nolatin_dir}"
-          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${nolatin_dir}/nolatin.ttf"
-          export QT_QPA_FONTDIR="${nolatin_dir}"
-          sb="${RUNNER_TEMP}/cimplenote-nofonts.sb"
-          printf '%s\n' \
-            '(version 1)' \
-            '(allow default)' \
-            '(deny file-read*' \
-            '    (regex "^/System/Library/Fonts")' \
-            '    (regex "^/Library/Fonts")' \
-            ')' \
-            > "${sb}"
-          sandbox-exec -f "${sb}" ctest --preset macos-release --output-on-failure --verbose
+          # Core Text ignores QT_QPA_FONTDIR and keeps serving system faces from
+          # the font server. The inserted library turns every CTFont into the
+          # no-Latin file. The test still does not call setFont.
+          nolatin_file="${RUNNER_TEMP}/nolatin.ttf"
+          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${nolatin_file}"
+          clang -dynamiclib \
+            -framework CoreFoundation -framework CoreText \
+            "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/only_nolatin.c" \
+            -o "${RUNNER_TEMP}/only_nolatin.dylib"
+          CIMPLENOTE_ONLY_FONT="${nolatin_file}" \
+            DYLD_INSERT_LIBRARIES="${RUNNER_TEMP}/only_nolatin.dylib" \
+            QT_QPA_FONTDIR="$(dirname "${nolatin_file}")" \
+            ctest --preset macos-release --output-on-failure --verbose
           app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
           if [ -z "${app}" ] || [ ! -x "${app}" ]; then
