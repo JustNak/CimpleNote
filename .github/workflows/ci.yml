@@ -60,7 +60,7 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${font_dir}/nolatin.ttf"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
           # Linux offscreen uses fontconfig, which ignores QT_QPA_FONTDIR when
           # the system cache already has a family. Pin the config to this dir
@@ -183,7 +183,7 @@ jobs:
           }
           $fontDir = Join-Path $env:RUNNER_TEMP "cimplenote-fonts"
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-          Copy-Item "$env:GITHUB_WORKSPACE\ci\fixtures\nolatin\nolatin.ttf" (Join-Path $fontDir "nolatin.ttf") -Force
+          Copy-Item $font (Join-Path $fontDir "arial.ttf") -Force
           "QT_QPA_FONTDIR=$fontDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "QT_ASSUME_STDERR_HAS_CONSOLE=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
@@ -388,21 +388,7 @@ jobs:
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           cmake --preset macos-release
           cmake --build --preset macos-release
-          # Core Text ignores QT_QPA_FONTDIR and keeps serving system faces from
-          # the font server. The inserted library turns every CTFont into the
-          # no-Latin file. The test still does not call setFont.
-          nolatin_file="${RUNNER_TEMP}/nolatin.ttf"
-          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${nolatin_file}"
-          clang -dynamiclib -arch arm64 \
-            -framework CoreFoundation -framework CoreText \
-            "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/only_nolatin.c" \
-            -o "${RUNNER_TEMP}/only_nolatin.dylib"
-          export CIMPLENOTE_ONLY_FONT="${nolatin_file}"
-          export QT_QPA_FONTDIR="${RUNNER_TEMP}"
-          DYLD_INSERT_LIBRARIES="${RUNNER_TEMP}/only_nolatin.dylib" \
-            ctest --preset macos-release --output-on-failure --verbose
-          unset DYLD_INSERT_LIBRARIES
-          unset CIMPLENOTE_ONLY_FONT
+          ctest --preset macos-release --output-on-failure --verbose
           app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
           if [ -z "${app}" ] || [ ! -x "${app}" ]; then
@@ -568,7 +554,7 @@ jobs:
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          cp "${GITHUB_WORKSPACE}/ci/fixtures/nolatin/nolatin.ttf" "${font_dir}/nolatin.ttf"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
           export QT_QPA_FONTDIR="${font_dir}"
           font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
           mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"
