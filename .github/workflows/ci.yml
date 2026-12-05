@@ -528,6 +528,7 @@ jobs:
           export CXXFLAGS="--gcc-install-dir=${gcc_dir}"
           cmake --preset linux-sanitizers
           cmake --build --preset linux-sanitizers
+          : > "${GITHUB_WORKSPACE}/build/linux-sanitizers/compile_commands.json"
           set +e
           python3 "${GITHUB_WORKSPACE}/ci/check_sanitizer_flags.py" \
             "${GITHUB_WORKSPACE}/build/linux-sanitizers/compile_commands.json" \
