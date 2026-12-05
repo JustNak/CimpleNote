@@ -119,10 +119,35 @@ def database(workspace, binary, main_tokens, extra_main=None):
     return entries
 
 
+def _gate_rows(path, fail_lines):
+    allow_fail = []
+    cc1_fail = []
+    for line in fail_lines:
+        if (
+            " cc1 " in line
+            or "clang -###" in line
+            or line.startswith("SKIP " + path)
+            or line.endswith("clang++-18 not found")
+        ):
+            cc1_fail.append(line)
+        else:
+            allow_fail.append(line)
+    rows = []
+    rows.extend(allow_fail)
+    if not allow_fail:
+        rows.append("PASS " + path + " allowlist")
+    rows.extend(cc1_fail)
+    if not cc1_fail:
+        rows.append("PASS " + path + " cc1")
+    return rows
+
+
 def framed(main_lines):
-    if not main_lines:
-        main_lines = ["PASS " + TU]
-    return ["PASS src/app/MainWindow.cpp", *main_lines, "PASS tests/tst_smoke.cpp"]
+    return (
+        _gate_rows("src/app/MainWindow.cpp", [])
+        + _gate_rows(TU, main_lines)
+        + _gate_rows("tests/tst_smoke.cpp", [])
+    )
 
 
 def missing_sanitizers(names):
@@ -228,6 +253,32 @@ def build_cases(workspace, binary):
         "std-not-cxx20",
         ["-std=c++17" if token == "-std=c++20" else token for token in base],
         [fail("-std=c++17"), "FAIL " + TU + " missing -std=c++20"],
+    )
+    add(
+        "prefix-sanitize",
+        [
+            "-fsanitize=address" if token == "-fsanitize=address,undefined" else token
+            for token in base
+        ],
+        [
+            fail("-fsanitize=address"),
+            "FAIL " + TU + " missing -fsanitize=address,undefined",
+            *missing_sanitizers(CC1_NAMES[1:]),
+        ],
+    )
+    add(
+        "substring-werror",
+        ["-Werror=unused-variable" if token == "-Werror" else token for token in base],
+        [
+            fail("-Werror=unused-variable"),
+            "FAIL " + TU + " missing -Werror",
+            "FAIL " + TU + " cc1 missing -Werror",
+        ],
+    )
+    add(
+        "alias-std",
+        ["--std=c++20" if token == "-std=c++20" else token for token in base],
+        ["FAIL " + TU + " missing -std=c++20", fail("--std=c++20")],
     )
 
     appended = [
@@ -350,13 +401,13 @@ def _write_link_tree(binary, qt, extra=None):
         if name == "cimplenote_window":
             lines = [
                 " ".join([
-                    "/usr/bin/ar",
+                    "/usr/bin/llvm-ar-18",
                     "qc",
                     "libcimplenote_window.a",
                     "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
                     "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
                 ]),
-                "/usr/bin/ranlib libcimplenote_window.a",
+                "/usr/bin/llvm-ranlib-18 libcimplenote_window.a",
             ]
         else:
             body = checker.link_body(name, qt)
@@ -525,7 +576,10 @@ def main():
         fixtures.append((
             "arguments-do-not-parse",
             path,
-            framed(["FAIL " + TU + " arguments do not parse"]),
+            framed([
+                "FAIL " + TU + " arguments do not parse",
+                "FAIL " + TU + " cc1 arguments do not parse",
+            ]),
             True,
         ))
 
@@ -550,7 +604,38 @@ def main():
         fixtures.append((
             "command-does-not-parse",
             path,
-            framed(["FAIL " + TU + " command does not parse"]),
+            framed([
+                "FAIL " + TU + " command does not parse",
+                "FAIL " + TU + " cc1 command does not parse",
+            ]),
+            True,
+        ))
+
+        no_args = {"directory": workspace, "file": TU, "arguments": []}
+        path = write_db(
+            directory,
+            "no-arguments",
+            [
+                command_entry(
+                    workspace,
+                    "src/app/MainWindow.cpp",
+                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
+                ),
+                no_args,
+                command_entry(
+                    workspace,
+                    "tests/tst_smoke.cpp",
+                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
+                ),
+            ],
+        )
+        fixtures.append((
+            "no-arguments",
+            path,
+            framed([
+                "FAIL " + TU + " entry has no arguments",
+                "FAIL " + TU + " cc1 entry has no arguments",
+            ]),
             True,
         ))
 
@@ -564,9 +649,9 @@ def main():
             path,
             [
                 "FAIL src/extra.cpp is not in the expected translation unit list",
-                "PASS src/app/MainWindow.cpp",
-                "PASS src/app/main.cpp",
-                "PASS tests/tst_smoke.cpp",
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
             ],
             True,
         ))
@@ -585,8 +670,8 @@ def main():
             path,
             [
                 "FAIL src/app/MainWindow.cpp missing from compile database",
-                "PASS src/app/main.cpp",
-                "PASS tests/tst_smoke.cpp",
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
             ],
             True,
         ))
@@ -625,12 +710,12 @@ def main():
             "link-extra",
             link_db,
             [
-                "PASS src/app/MainWindow.cpp",
-                "PASS src/app/main.cpp",
-                "PASS tests/tst_smoke.cpp",
-                "PASS link cimplenote_window",
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+                "PASS link cimplenote_window allowlist",
                 "FAIL link CimpleNote contains token -Wl,--as-needed",
-                "PASS link tst_smoke",
+                "PASS link tst_smoke allowlist",
             ],
             True,
         ))
@@ -687,12 +772,12 @@ def main():
     if args.compile_commands:
         code, actual, stderr = run_checker(args.compile_commands, args.workspace)
         expected = [
-            "PASS src/app/MainWindow.cpp",
-            "PASS src/app/main.cpp",
-            "PASS tests/tst_smoke.cpp",
-            "PASS link cimplenote_window",
-            "PASS link CimpleNote",
-            "PASS link tst_smoke",
+            *_gate_rows("src/app/MainWindow.cpp", []),
+            *_gate_rows("src/app/main.cpp", []),
+            *_gate_rows("tests/tst_smoke.cpp", []),
+            "PASS link cimplenote_window allowlist",
+            "PASS link CimpleNote allowlist",
+            "PASS link tst_smoke allowlist",
         ]
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)

@@ -36,7 +36,9 @@ lines, and those tokens are part of the pin. ``{qt}`` on a link line is
 the prefix of ``libQt6Core.so.6.12.1``.
 
 ``clang++-18 -###`` is a second gate. It does not forgive a driver token
-the lists reject. The cc1 line must contain:
+the lists reject. Either gate failing fails the check. A translation unit
+prints ``PASS <tu> allowlist`` only when its compile tokens match, and
+``PASS <tu> cc1`` only when the cc1 line matches. The cc1 line must contain:
 
 - ``-mframe-pointer=all``
 - a ``-fsanitize=`` list that contains address and the full undefined set
@@ -76,6 +78,9 @@ GCC_INSTALL = "--gcc-install-dir=" + GCC_INSTALL_DIR
 
 # What remains after the compiler, the source, -o <obj>, and the pinned
 # -I/-isystem/-D/-std entries are removed. Same list for every expected TU.
+# A change to a pinned list is a reviewed diff that names every token it
+# adds, removes, or reorders. A prefix, a substring, or an alias of a pinned
+# token is a different token.
 EFFECTIVE_COMPILE = [
     GCC_INSTALL,
     "-g",
@@ -223,7 +228,9 @@ ARCHIVE_BODIES = [
     ],
     ["libcimplenote_window.a"],
 ]
-ARCHIVE_TOOLS = ["ar", "ranlib"]
+# CMake's Clang binutils search on the sanitizer image (clang-18) selects
+# these names. The basename is the pin; the directory is not.
+ARCHIVE_TOOLS = ["llvm-ar-18", "llvm-ranlib-18"]
 
 LINK_FILES = [
     ("cimplenote_window", "src/app/CMakeFiles/cimplenote_window.dir/link.txt"),
@@ -694,13 +701,15 @@ def parse_side(entry):
     arguments = None
     command = None
     errors = []
-    if "arguments" in entry:
+    saw_arguments = "arguments" in entry
+    saw_command = "command" in entry
+    if saw_arguments:
         raw = entry.get("arguments")
         if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
             arguments = list(raw)
         else:
             errors.append("arguments")
-    if "command" in entry:
+    if saw_command:
         raw = entry.get("command")
         if isinstance(raw, str):
             try:
@@ -709,30 +718,49 @@ def parse_side(entry):
                 errors.append("command")
         else:
             errors.append("command")
-    if arguments is None and command is None and not errors:
-        errors.append("command")
+    if not saw_arguments and not saw_command:
+        errors.append("absent")
     return arguments, command, errors
 
 
-def entry_failures(entry, relative, absolute, source, binary):
-    lines = []
+def _no_arguments(arguments, command):
+    if arguments is None and command is None:
+        return True
+    if arguments is not None and len(arguments) == 0:
+        return True
+    if command is not None and len(command) == 0:
+        return True
+    return False
+
+
+def entry_gates(entry, relative, absolute, source, binary):
+    """Return (allowlist lines, cc1 lines). Empty means that gate passed."""
+    allow = []
+    cc1 = []
     arguments, command, errors = parse_side(entry)
     if not check_on("parse"):
         errors = []
         if arguments is None and command is None:
-            return lines
+            return allow, cc1
+    elif "absent" in errors or (not errors and _no_arguments(arguments, command)):
+        return (
+            ["FAIL " + relative + " entry has no arguments"],
+            ["FAIL " + relative + " cc1 entry has no arguments"],
+        )
     if "arguments" in errors:
-        lines.append("FAIL " + relative + " arguments do not parse")
+        allow.append("FAIL " + relative + " arguments do not parse")
+        cc1.append("FAIL " + relative + " cc1 arguments do not parse")
     if "command" in errors:
-        lines.append("FAIL " + relative + " command does not parse")
+        allow.append("FAIL " + relative + " command does not parse")
+        cc1.append("FAIL " + relative + " cc1 command does not parse")
     if errors:
-        return lines
+        return allow, cc1
 
     if arguments is not None and command is not None:
         if arguments != command:
             for line in mismatch_lines(arguments, command, relative):
-                if line not in lines:
-                    lines.append(line)
+                if line not in allow:
+                    allow.append(line)
         lists = [arguments, command]
     elif arguments is not None:
         lists = [arguments]
@@ -744,8 +772,8 @@ def entry_failures(entry, relative, absolute, source, binary):
         directory = os.getcwd()
     for tokens in lists:
         for line in driver_failures(tokens, relative, absolute, source, binary):
-            if line not in lines:
-                lines.append(line)
+            if line not in allow:
+                allow.append(line)
         cc1_notes, cc1_tokens = run_cc1(tokens, directory)
         for note in cc1_notes:
             if note.startswith("FAIL clang") or note.startswith("SKIP clang"):
@@ -757,13 +785,13 @@ def entry_failures(entry, relative, absolute, source, binary):
                     line = "FAIL " + relative + " " + note[len("FAIL "):]
             else:
                 line = note
-            if line not in lines:
-                lines.append(line)
+            if line not in cc1:
+                cc1.append(line)
         if cc1_tokens is not None:
             for line in cc1_failures(cc1_tokens, relative):
-                if line not in lines:
-                    lines.append(line)
-    return lines
+                if line not in cc1:
+                    cc1.append(line)
+    return allow, cc1
 
 
 def qt_prefix_from_link(tokens):
@@ -919,17 +947,28 @@ def check(db_path, workspace):
             failed = True
             continue
         absolute = absolutes.get(path, os.path.join(workspace, path))
-        lines = []
+        allow_lines = []
+        cc1_lines = []
         for entry in entries:
-            for line in entry_failures(entry, path, absolute, workspace, binary):
-                if line not in lines:
-                    lines.append(line)
-        if lines:
-            for line in lines:
+            allow_part, cc1_part = entry_gates(entry, path, absolute, workspace, binary)
+            for line in allow_part:
+                if line not in allow_lines:
+                    allow_lines.append(line)
+            for line in cc1_part:
+                if line not in cc1_lines:
+                    cc1_lines.append(line)
+        if allow_lines:
+            for line in allow_lines:
                 print(line, flush=True)
             failed = True
         else:
-            print("PASS " + path, flush=True)
+            print("PASS " + path + " allowlist", flush=True)
+        if cc1_lines:
+            for line in cc1_lines:
+                print(line, flush=True)
+            failed = True
+        else:
+            print("PASS " + path + " cc1", flush=True)
 
     if os.path.isfile(os.path.join(binary, "CMakeCache.txt")):
         for name, link_lines in link_report(binary):
@@ -938,7 +977,7 @@ def check(db_path, workspace):
                     print(line, flush=True)
                 failed = True
             else:
-                print("PASS link " + name, flush=True)
+                print("PASS link " + name + " allowlist", flush=True)
     return 1 if failed else 0
 
 
