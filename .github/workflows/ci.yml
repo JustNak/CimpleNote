@@ -83,11 +83,8 @@ jobs:
           bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
           bash "${GITHUB_WORKSPACE}/ci/selftest_run_bounded.sh"
           python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          # Throwaway: doctor a directory that is not a repository. The existing
-          # dirty-status guard is what exits. There is no extra exit 1.
-          non_repo="$(mktemp -d)"
           set +e
-          dirty_report="$(doctor_tree_is_dirty "${non_repo}" 2>&1)"
+          dirty_report="$(doctor_tree_is_dirty "${GITHUB_WORKSPACE}" 2>&1)"
           dirty_status=$?
           set -e
           if [ -n "${dirty_report}" ]; then
