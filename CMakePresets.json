@@ -141,6 +141,9 @@
       },
       "execution": {
         "noTestsAction": "error"
+      },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
       }
     },
     {
@@ -152,6 +155,9 @@
       },
       "execution": {
         "noTestsAction": "error"
+      },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
       }
     }
   ]

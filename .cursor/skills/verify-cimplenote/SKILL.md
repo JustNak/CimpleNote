@@ -31,20 +31,23 @@ export LD_LIBRARY_PATH="${CMAKE_PREFIX_PATH}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY
 QT_QPA_PLATFORM=offscreen timeout 30s ./build/linux-debug/src/app/CimpleNote --smoke
 ```
 
-Teardown for this short process is the process exiting. If a run is still alive, kill the PID the helper recorded, not every process named CimpleNote.
+Teardown for this short process is the process exiting. If a run is still alive, kill only a PID this script backgrounded and appended to its PID list. Do not read a pid file, and do not kill every process named CimpleNote. Smoke and ctest are waited on, so the list is empty unless a step records a background PID.
 
 ## Doctor
 
 Run doctor before the first drive and again after a drive that fails.
 
-1. `build/linux-debug/src/app/CimpleNote` exists and is executable.
-2. `QT_QPA_PLATFORM=offscreen ./build/linux-debug/src/app/CimpleNote --version` exits 0 and prints one line `CimpleNote <qt> git <sha>`.
-3. `<qt>` matches `6.12.` followed by a number.
-4. `<sha>` equals `git rev-parse HEAD` in the repository. The SHA is captured at configure time, so reconfigure after a new commit before trusting doctor.
+1. The work tree is clean. `git status --porcelain` must be empty after ignoring paths under `verify-out/`. If it is not, doctor fails with `FAIL doctor: working tree is dirty` and does not create `verify-out/<HEAD>/`.
+2. `build/linux-debug/src/app/CimpleNote` exists and is executable. A missing binary fails with `FAIL doctor: binary does not exist: <path>`. This check runs after configure and build, including when those commands fail, so the missing-binary result is reachable.
+3. `./build/linux-debug/src/app/CimpleNote --version` exits 0 without a display. It is implemented with `QCoreApplication` before `QApplication`, and it still exits 0 when `QT_QPA_PLATFORM=not-a-platform`. The line is `CimpleNote <qt> git <sha>`.
+4. `<qt>` matches `6.12.` followed by a number.
+5. `<sha>` equals `git rev-parse HEAD` and is 40 hex digits. `unknown` fails with `FAIL doctor: --version git SHA is unknown`. A `-dirty` suffix fails with `FAIL doctor: --version git SHA carries a dirty marker`. The SHA is captured at configure time, so reconfigure after a new commit before trusting doctor.
 
 ## Drive
 
-Drives use QTest and the object names `mainWindow` and `editor`. The recipe for the window feature is `tests/tst_smoke`, registered as the `tst_smoke` CTest test.
+Drives use QTest. The window's `objectName` is `mainWindow`. The editor is the child `QPlainTextEdit` named `editor`. The recipe for the window feature is `tests/tst_smoke`, registered as the `tst_smoke` CTest test. The test does not call `setFont`. Glyph checks use `editor->font()` as `MainWindow` left it.
+
+Linux and Windows offscreen load fonts through FreeType. Set `QT_QPA_FONTDIR` to a directory that contains one Latin `.ttf` so that face is the default. On Linux also set `FONTCONFIG_FILE` to a config that lists only that directory, because fontconfig otherwise keeps the system default. macOS offscreen uses Core Text and the runner's fonts. The grab stays on offscreen because cocoa `QScreen::grabWindow` on the GitHub runner captured a caret and no glyphs (run 47474489811). On offscreen, `QScreen::grabWindow` is the same backing store as `QWidget::grab()`, not a separate monitor capture, and a single-colour image fails. A native macOS step runs `--smoke` with `QT_QPA_PLATFORM` unset and requires the stderr line `platformName=cocoa`.
 
 ```sh
 export QT_QPA_PLATFORM=offscreen
@@ -52,7 +55,7 @@ export CIMPLENOTE_ARTIFACT_DIR="$PWD/verify-out/$(git rev-parse HEAD)"
 ctest --preset linux-debug --output-on-failure --verbose
 ```
 
-`tst_smoke` finds `QPlainTextEdit` named `editor`, types `CimpleNote grab`, and requires `toPlainText()` to equal that string. Glyph proof is `QFontMetrics::inFontUcs4` plus a binarized 16x16 raster of `QRawFont` glyph index 0 (the `.notdef` glyph) compared with that character's glyph and with `QPainter::drawText` of the same character. Fewer than 12 differing pixels is the `.notdef` box. `QFont::NoFontMerging` is set when `CIMPLENOTE_FONT_FILE` is set. A pixel-count check is only a secondary guard.
+`tst_smoke` checks that the window `objectName` is `mainWindow`, finds `QPlainTextEdit` named `editor`, types `CimpleNote grab`, and requires `toPlainText()` to equal that string. Glyph proof uses `editor->font()` as the app set it: `QFontMetrics::inFontUcs4` plus a binarized 16x16 raster of `QRawFont` glyph index 0 (the `.notdef` glyph) compared with that character's glyph and with `QPainter::drawText` of the same character. Fewer than 12 differing pixels is the `.notdef` box. When glyph 0 has no ink, a filled or outlined rectangle also fails. A pixel-count check is only a secondary guard.
 
 Read `features/window.md` before driving. One feature is enough for a generation proof. Later runs cover whatever the map lists.
 
@@ -71,7 +74,7 @@ The proof has to show the action and the result: the typed string, the editor te
 
 ## Cleanup
 
-The helper kills only a PID it started and that is still running. It does not delete `verify-out/` or the build tree. After cleanup, `verify-out/<sha>/` must still contain the transcript and the PNGs. A cleanup that removes them is a failure.
+The helper kills only PIDs it backgrounded and stored in its PID list, and only if they are still running. It does not delete `verify-out/` or the build tree. After cleanup, `verify-out/<sha>/` must still contain the transcript and the PNGs. A cleanup that removes them is a failure. A dirty tree never gets a `verify-out/<HEAD>/` directory.
 
 ## Helpers
 

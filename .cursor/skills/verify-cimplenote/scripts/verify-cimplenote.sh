@@ -1,119 +1,220 @@
 #!/usr/bin/env bash
-# Launch, doctor, drive the window feature, record evidence, then clean up
-# without deleting verify-out/.
-set -euo pipefail
+# Launch, doctor, drive, and cleanup for the CimpleNote window.
+# Evidence is verify-out/<HEAD>/ and is kept. A dirty tree never creates that
+# directory. Cleanup kills only PIDs this script started and recorded.
 
-root="$(git rev-parse --show-toplevel)"
-cd "${root}"
+set -uo pipefail
 
-prefix="${CMAKE_PREFIX_PATH:-${HOME}/Qt/6.12.1/gcc_64}"
-export CMAKE_PREFIX_PATH="${prefix}"
-export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-export QT_QPA_PLATFORM=offscreen
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+cd "${ROOT}"
 
-sha="$(git rev-parse HEAD)"
-evidence="${root}/verify-out/${sha}"
-mkdir -p "${evidence}"
-transcript="${evidence}/transcript.txt"
-pidfile="${evidence}/cimplenote.pid"
-: > "${transcript}"
+PREFIX="${CMAKE_PREFIX_PATH:-${HOME}/Qt/6.12.1/gcc_64}"
+export CMAKE_PREFIX_PATH="${PREFIX}"
+export LD_LIBRARY_PATH="${PREFIX}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+if [ -z "${QT_QPA_FONTDIR:-}" ] && [ -d /usr/share/fonts/truetype/dejavu ]; then
+  export QT_QPA_FONTDIR=/usr/share/fonts/truetype/dejavu
+fi
+
+# shellcheck source=ci/runtime_checks.sh
+source "${ROOT}/ci/runtime_checks.sh"
+
+LOG="$(mktemp)"
+EVIDENCE=""
+# PIDs this script backgrounded. Smoke and ctest are waited on, so this stays empty.
+PIDS=()
+APP="${ROOT}/build/linux-debug/src/app/CimpleNote"
+HEAD="$(git -C "${ROOT}" rev-parse HEAD)"
 
 log() {
-  printf '%s\n' "$*" | tee -a "${transcript}"
-}
-
-run_to() {
-  local outfile="$1"
-  shift
-  log "+ $*"
-  set +e
-  "$@" >"${outfile}.stdout" 2>"${outfile}.stderr"
-  local status=$?
-  set -e
-  printf 'exit=%s\n' "${status}" | tee -a "${transcript}" "${outfile}" >/dev/null
-  {
-    echo "command: $*"
-    echo "exit=${status}"
-    echo "--- stdout ---"
-    cat "${outfile}.stdout"
-    echo "--- stderr ---"
-    cat "${outfile}.stderr"
-  } | tee -a "${transcript}" > "${outfile}"
-  rm -f "${outfile}.stdout" "${outfile}.stderr"
-  return "${status}"
+  printf '%s\n' "$*" | tee -a "${LOG}"
 }
 
 cleanup() {
   local status=$?
-  if [[ -f "${pidfile}" ]]; then
-    local pid
-    pid="$(cat "${pidfile}")"
-    if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
-      log "cleanup: kill ${pid}"
-      kill "${pid}" 2>/dev/null || true
-      wait "${pid}" 2>/dev/null || true
-    fi
-    rm -f "${pidfile}"
+  local pid=""
+  if [ "${#PIDS[@]}" -gt 0 ]; then
+    for pid in "${PIDS[@]}"; do
+      if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        kill "${pid}" 2>/dev/null || true
+        wait "${pid}" 2>/dev/null || true
+      fi
+    done
   fi
-  log "cleanup: evidence kept at ${evidence}"
-  log "--- verify-out listing after cleanup ---"
-  ls -la "${evidence}" | tee -a "${transcript}"
+  if [ -n "${EVIDENCE}" ] && [ -d "${EVIDENCE}" ]; then
+    {
+      echo "===== ls -la ${EVIDENCE} after cleanup ====="
+      ls -la "${EVIDENCE}"
+    } | tee -a "${LOG}" >/dev/null
+    cp "${LOG}" "${EVIDENCE}/transcript.txt"
+    echo "===== ls -la ${EVIDENCE} after cleanup ====="
+    ls -la "${EVIDENCE}"
+  fi
+  rm -f "${LOG}"
   exit "${status}"
 }
 trap cleanup EXIT
 
-log "prefix=${prefix}"
-log "sha=${sha}"
-log "evidence=${evidence}"
+doctor() {
+  local failed=0
+  local version_output=""
+  local version_status=0
+  local expected=""
+  local qt=""
+  local report=""
+  local check_status=0
+  if [ ! -x "${APP}" ]; then
+    log "FAIL doctor: binary does not exist: ${APP}"
+    return 1
+  fi
+  log "doctor: binary exists: ${APP}"
+  set +e
+  version_output="$("${APP}" --version 2>"${LOG}.version.err")"
+  version_status=$?
+  set -e
+  if [ -s "${LOG}.version.err" ]; then
+    log "doctor: --version stderr:"
+    tee -a "${LOG}" <"${LOG}.version.err"
+  fi
+  rm -f "${LOG}.version.err"
+  if [[ "${version_output}" =~ ^CimpleNote\ (6\.12\.[0-9]+)\ git\  ]]; then
+    qt="${BASH_REMATCH[1]}"
+  else
+    log "FAIL doctor: --version is not Qt 6.12.x: [${version_output}]"
+    failed=1
+  fi
+  expected="CimpleNote ${qt} git ${HEAD}"
+  set +e
+  report="$(check_version_line "${version_output}" "${version_status}" "${expected}")"
+  check_status=$?
+  set -e
+  if [ -n "${report}" ]; then
+    printf '%s\n' "${report}" | tee -a "${LOG}"
+  fi
+  if [ "${check_status}" -ne 0 ]; then
+    failed=1
+  fi
+  set +e
+  report="$(check_version_without_display "${APP}")"
+  check_status=$?
+  set -e
+  if [ -n "${report}" ]; then
+    printf '%s\n' "${report}" | tee -a "${LOG}"
+  fi
+  if [ "${check_status}" -ne 0 ]; then
+    failed=1
+  fi
+  return "${failed}"
+}
 
-log "=== Launch: configure and build linux-debug ==="
-cmake --preset linux-debug 2>&1 | tee -a "${transcript}"
-cmake --build --preset linux-debug 2>&1 | tee -a "${transcript}"
-
-app="${root}/build/linux-debug/src/app/CimpleNote"
-tst="${root}/build/linux-debug/tests/tst_smoke"
-
-log "=== Launch: offscreen --smoke ==="
-run_to "${evidence}/smoke.txt" timeout 30s "${app}" --smoke
-
-log "=== Doctor ==="
-if [[ ! -x "${app}" ]]; then
-  log "FAIL doctor: CimpleNote binary missing at ${app}"
+if doctor_tree_is_dirty "${ROOT}"; then
+  log "FAIL doctor: working tree is dirty"
+  if [ -e "${ROOT}/verify-out/${HEAD}" ]; then
+    log "FAIL doctor wrote verify-out/${HEAD} from a dirty tree"
+  fi
   exit 1
 fi
-log "PASS doctor: binary exists ${app}"
-run_to "${evidence}/version.txt" "${app}" --version
-version_block="$(sed -n '/^--- stdout ---$/,/^--- stderr ---$/{/^--- /d;p;}' "${evidence}/version.txt")"
-version_line="${version_block%%$'\n'*}"
-version_line="${version_line//$'\r'/}"
-log "version_line=${version_line}"
-head_sha="$(git rev-parse HEAD)"
-if [[ ! "${version_line}" =~ ^CimpleNote\ 6\.12\.[0-9]+\ git\ [0-9a-fA-F]{40}$ ]]; then
-  log "FAIL doctor: --version [${version_line}] is not Qt 6.12.x plus a git SHA"
-  exit 1
-fi
-version_sha="${version_line##* }"
-if [[ "${version_sha}" != "${head_sha}" ]]; then
-  log "FAIL doctor: --version git SHA ${version_sha} does not match HEAD ${head_sha}"
-  exit 1
-fi
-log "PASS doctor: Qt 6.12.x and git SHA matches HEAD"
 
-log "=== Drive: window via tst_smoke ==="
-export CIMPLENOTE_ARTIFACT_DIR="${evidence}"
-if [[ -z "${CIMPLENOTE_FONT_FILE:-}" && -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]]; then
-  export CIMPLENOTE_FONT_FILE=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-fi
-log "CIMPLENOTE_FONT_FILE=${CIMPLENOTE_FONT_FILE:-}"
-run_to "${evidence}/ctest.txt" ctest --preset linux-debug --output-on-failure --verbose
+log "cmake configure linux-debug"
+set +e
+cmake --preset linux-debug
+configure_status=$?
+log "cmake build linux-debug"
+cmake --build --preset linux-debug
+build_status=$?
+set -e
+log "configure_status=${configure_status}"
+log "build_status=${build_status}"
 
-if [[ ! -s "${evidence}/tst_smoke.png" ]]; then
-  log "FAIL drive: missing ${evidence}/tst_smoke.png"
+if [ ! -x "${APP}" ]; then
+  log "FAIL doctor: binary does not exist: ${APP}"
   exit 1
 fi
-if [[ ! -s "${evidence}/tst_smoke_screen.png" ]]; then
-  log "FAIL drive: missing ${evidence}/tst_smoke_screen.png"
+if [ "${configure_status}" -ne 0 ]; then
+  log "FAIL doctor: cmake configure exited ${configure_status}"
   exit 1
 fi
-log "PASS drive: window feature wrote tst_smoke.png and tst_smoke_screen.png"
-log "binary under test was ${tst}"
+if [ "${build_status}" -ne 0 ]; then
+  log "FAIL doctor: cmake --build exited ${build_status}"
+  exit 1
+fi
+
+if ! doctor; then
+  log "FAIL doctor"
+  exit 1
+fi
+
+EVIDENCE="${ROOT}/verify-out/${HEAD}"
+mkdir -p "${EVIDENCE}"
+export CIMPLENOTE_ARTIFACT_DIR="${EVIDENCE}"
+
+set +e
+version_output="$("${APP}" --version 2>"${EVIDENCE}/version.err")"
+version_status=$?
+set -e
+{
+  echo "status=${version_status}"
+  echo "stdout=${version_output}"
+  echo "stderr:"
+  cat "${EVIDENCE}/version.err"
+} >"${EVIDENCE}/version.txt"
+
+log "CimpleNote --smoke"
+set +e
+if command -v timeout >/dev/null 2>&1; then
+  smoke_output="$(timeout 30s "${APP}" --smoke 2>"${EVIDENCE}/smoke.err")"
+  smoke_status=$?
+else
+  smoke_output="$("${APP}" --smoke 2>"${EVIDENCE}/smoke.err")"
+  smoke_status=$?
+fi
+set -e
+{
+  echo "status=${smoke_status}"
+  echo "stdout=${smoke_output}"
+  echo "stderr:"
+  cat "${EVIDENCE}/smoke.err"
+} >"${EVIDENCE}/smoke.txt"
+log "smoke_status=${smoke_status}"
+log "smoke_stdout=${smoke_output}"
+set +e
+report="$(check_smoke_line "${smoke_output}" "${smoke_status}")"
+check_status=$?
+set -e
+if [ -n "${report}" ]; then
+  printf '%s\n' "${report}" | tee -a "${LOG}"
+fi
+if [ "${check_status}" -ne 0 ]; then
+  log "FAIL drive: --smoke"
+  log "doctor: rerun after failed drive"
+  if ! doctor; then
+    log "FAIL doctor: rerun after failed drive did not pass"
+  fi
+  exit 1
+fi
+
+log "ctest linux-debug"
+set +e
+ctest --preset linux-debug --output-on-failure --verbose >"${EVIDENCE}/ctest.txt" 2>&1
+ctest_status=$?
+set -e
+cat "${EVIDENCE}/ctest.txt"
+log "ctest_status=${ctest_status}"
+if [ "${ctest_status}" -ne 0 ]; then
+  log "FAIL drive: ctest exited ${ctest_status}"
+  log "doctor: rerun after failed drive"
+  if ! doctor; then
+    log "FAIL doctor: rerun after failed drive did not pass"
+  fi
+  exit 1
+fi
+
+if [ ! -s "${EVIDENCE}/tst_smoke.png" ]; then
+  log "FAIL missing tst_smoke.png"
+  exit 1
+fi
+if [ ! -s "${EVIDENCE}/tst_smoke_screen.png" ]; then
+  log "FAIL missing tst_smoke_screen.png"
+  exit 1
+fi
+log "doctor and drive passed"

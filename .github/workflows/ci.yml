@@ -53,34 +53,52 @@ jobs:
           test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
           export CMAKE_PREFIX_PATH="${prefix}"
           export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-          if [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            export CIMPLENOTE_FONT_FILE=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          else
+          font_dir="${RUNNER_TEMP}/cimplenote-fonts"
+          mkdir -p "${font_dir}"
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
             echo "FAIL no Latin font file found for CIMPLENOTE_FONT_FILE"
+            echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          echo "CIMPLENOTE_FONT_FILE=${CIMPLENOTE_FONT_FILE}"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          export QT_QPA_FONTDIR="${font_dir}"
+          # Linux offscreen uses fontconfig, which ignores QT_QPA_FONTDIR when
+          # the system cache already has a family. Pin the config to this dir
+          # so the app default face is DejaVu Sans.
+          font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
+          mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"
+          printf '%s\n' \
+            '<?xml version="1.0"?>' \
+            '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
+            '<fontconfig>' \
+            "  <dir>${font_dir}</dir>" \
+            "  <cachedir>${RUNNER_TEMP}/cimplenote-fc-cache</cachedir>" \
+            '</fontconfig>' \
+            > "${font_conf}"
+          export FONTCONFIG_FILE="${font_conf}"
+          echo "QT_QPA_FONTDIR=${QT_QPA_FONTDIR}"
+          echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
+          # shellcheck source=ci/runtime_checks.sh
+          source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          if doctor_tree_is_dirty "${GITHUB_WORKSPACE}"; then
+            echo "FAIL doctor: working tree is dirty"
+            head_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
+            if [ -e "${GITHUB_WORKSPACE}/verify-out/${head_sha}" ]; then
+              echo "FAIL doctor wrote verify-out/${head_sha} from a dirty tree"
+            fi
+            exit 1
+          fi
           cmake --preset linux-debug
           cmake --build --preset linux-debug
           ctest --preset linux-debug --output-on-failure --verbose
-          first_file() {
-            local root="$1"
-            local name="$2"
-            local candidate=""
-            while IFS= read -r candidate; do
-              if [ -n "${candidate}" ] && [ -x "${candidate}" ]; then
-                printf '%s\n' "${candidate}"
-                return 0
-              fi
-            done < <(find "${root}" -type f -name "${name}")
-          }
-          app="$(first_file "${GITHUB_WORKSPACE}/build/linux-debug" CimpleNote)"
-          tst="$(first_file "${GITHUB_WORKSPACE}/build/linux-debug" tst_smoke)"
-          if [ -z "${app}" ]; then
+          app="$(first_executable "${GITHUB_WORKSPACE}/build/linux-debug" CimpleNote)"
+          tst="$(first_executable "${GITHUB_WORKSPACE}/build/linux-debug" tst_smoke)"
+          if [ -z "${app}" ] || [ ! -x "${app}" ]; then
             echo "FAIL CimpleNote binary not found"
+            echo "FAIL doctor: binary does not exist: ${app}"
             exit 1
           fi
-          if [ -z "${tst}" ]; then
+          if [ -z "${tst}" ] || [ ! -x "${tst}" ]; then
             echo "FAIL tst_smoke binary not found"
             exit 1
           fi
@@ -91,14 +109,8 @@ jobs:
           printf 'version_status=%s\n' "${version_status}"
           printf 'version_output=%s\n' "${version_output}"
           expected_version="CimpleNote ${QT_VERSION} git $(git rev-parse HEAD)"
-          if [ "${version_status}" -ne 0 ]; then
-            echo "FAIL --version exit status ${version_status}"
-            exit 1
-          fi
-          if [ "${version_output}" != "${expected_version}" ]; then
-            echo "FAIL --version output [${version_output}] expected [${expected_version}]"
-            exit 1
-          fi
+          check_version_line "${version_output}" "${version_status}" "${expected_version}"
+          check_version_without_display "${app}"
           echo "CimpleNote --smoke"
           set +e
           smoke_output="$(timeout 30s "${app}" --smoke)"
@@ -106,14 +118,7 @@ jobs:
           set -e
           printf 'smoke_status=%s\n' "${smoke_status}"
           printf 'smoke_output=%s\n' "${smoke_output}"
-          if [ "${smoke_status}" -ne 0 ]; then
-            echo "FAIL --smoke exit status ${smoke_status}"
-            exit 1
-          fi
-          if [ "${smoke_output}" != "CimpleNote smoke: shown title=CimpleNote" ]; then
-            echo "FAIL --smoke output [${smoke_output}] expected [CimpleNote smoke: shown title=CimpleNote]"
-            exit 1
-          fi
+          check_smoke_line "${smoke_output}" "${smoke_status}"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           ldd "${app}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
           ldd "${tst}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
@@ -138,6 +143,7 @@ jobs:
             echo "FAIL missing tst_smoke_screen.png"
             exit 1
           fi
+          "${GITHUB_WORKSPACE}/.cursor/skills/verify-cimplenote/scripts/verify-cimplenote.sh"
 
       - name: Upload grab and linkage
         if: success()
@@ -179,16 +185,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
           Copy-Item $font (Join-Path $fontDir "arial.ttf") -Force
           "QT_QPA_FONTDIR=$fontDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "CIMPLENOTE_FONT_FILE=$font" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "QT_ASSUME_STDERR_HAS_CONSOLE=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not $env:SESSIONNAME -or $env:SESSIONNAME -eq "Services") {
             "QT_QPA_PLATFORM=offscreen" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             Write-Host "Windows evidence: SESSIONNAME is [$env:SESSIONNAME]. This hosted runner did not report an interactive desktop session, so the job sets QT_QPA_PLATFORM=offscreen instead of the native windows platform."
-            Write-Host "Offscreen Windows uses QFreeTypeFontDatabase. The default font directory is the Qt prefix lib/fonts directory, and the qtbase archive does not ship fonts, which is why grab() previously drew .notdef boxes. QT_QPA_FONTDIR=$fontDir contains only arial.ttf."
+            Write-Host "Offscreen Windows uses QFreeTypeFontDatabase. The default font directory is the Qt prefix lib/fonts directory, and the qtbase archive does not ship fonts, which is why grab() previously drew .notdef boxes. QT_QPA_FONTDIR=$fontDir contains only arial.ttf, so the app default font is that face. The test does not call setFont."
           } else {
-            Write-Host "Windows evidence: SESSIONNAME is [$env:SESSIONNAME]. The native windows platform is left in place. QT_QPA_FONTDIR=$fontDir is still set so the FreeType database would have Latin glyphs if the platform were offscreen."
+            Write-Host "Windows evidence: SESSIONNAME is [$env:SESSIONNAME]. The native windows platform is left in place. QT_QPA_FONTDIR=$fontDir is still set so the FreeType database would have Latin glyphs if the platform were offscreen. The windows-release test preset also sets QT_QPA_PLATFORM=offscreen for ctest."
           }
-          Write-Host "CIMPLENOTE_FONT_FILE=$font. tst_smoke loads that file with QFont::NoFontMerging. The uploaded tst_smoke.png is QWidget::grab() of the backing store. It is not a photograph of a monitor. The test asserts toPlainText() equals 'CimpleNote grab', QFontMetrics::inFontUcs4 for that string, and that the glyphs do not rasterize as the .notdef box."
+          Write-Host "The uploaded tst_smoke.png is QWidget::grab() of the backing store. On offscreen, QScreen::grabWindow reads that same backing store. It is not a photograph of a monitor and it is not an independent capture. The test asserts toPlainText() equals 'CimpleNote grab', QFontMetrics::inFontUcs4 for editor.font() as the app set it, and that the glyphs do not rasterize as the .notdef box or as a rectangle when .notdef has no ink."
 
       - name: Configure, build, and test
         shell: pwsh
@@ -210,7 +215,7 @@ jobs:
           $tst = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\build\windows-release" -Recurse -Filter tst_smoke.exe | Select-Object -First 1
           if (-not $app) { Write-Host "FAIL CimpleNote.exe not found"; exit 1 }
           if (-not $tst) { Write-Host "FAIL tst_smoke.exe not found"; exit 1 }
-          Write-Host "===== tst_smoke stdout and stderr (ctest on this runner does not echo Qt Test output) ====="
+          Write-Host "===== tst_smoke stdout and stderr (ctest prints Qt Test failure lines such as '1: FAIL!'; this direct launch records the full stdout and stderr) ====="
           $outFile = Join-Path $env:RUNNER_TEMP "tst_smoke.stdout.txt"
           $errFile = Join-Path $env:RUNNER_TEMP "tst_smoke.stderr.txt"
           $direct = Start-Process -FilePath $tst.FullName -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
@@ -248,6 +253,15 @@ jobs:
             Write-Host "${Label}_status=$status"
             Write-Host "${Label}_output=$output"
             if ($stderr) { Write-Host "${Label}_stderr=$stderr" }
+            if ($Label -eq "version") {
+              $trimmed = $output.Trim()
+              if ($trimmed -match " git unknown$") {
+                Write-Host "FAIL doctor: --version git SHA is unknown"
+              }
+              if ($trimmed -match "-dirty$") {
+                Write-Host "FAIL doctor: --version git SHA carries a dirty marker"
+              }
+            }
             if ($status -ne 0) {
               Write-Host "FAIL $Label exit status $status"
               exit $status
@@ -260,6 +274,25 @@ jobs:
           $sha = (git rev-parse HEAD).Trim()
           $expectedVersion = "CimpleNote $env:QT_VERSION git $sha"
           Invoke-Captured $app.FullName "--version" "version" $expectedVersion
+          $savedPlatform = $env:QT_QPA_PLATFORM
+          $env:QT_QPA_PLATFORM = "not-a-platform"
+          $displayInfo = New-Object System.Diagnostics.ProcessStartInfo
+          $displayInfo.FileName = $app.FullName
+          $displayInfo.Arguments = "--version"
+          $displayInfo.RedirectStandardOutput = $true
+          $displayInfo.RedirectStandardError = $true
+          $displayInfo.UseShellExecute = $false
+          $displayProc = New-Object System.Diagnostics.Process
+          $displayProc.StartInfo = $displayInfo
+          [void]$displayProc.Start()
+          [void]$displayProc.StandardOutput.ReadToEnd()
+          [void]$displayProc.StandardError.ReadToEnd()
+          $displayProc.WaitForExit()
+          if ($null -eq $savedPlatform) { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue } else { $env:QT_QPA_PLATFORM = $savedPlatform }
+          if ($displayProc.ExitCode -ne 0) {
+            Write-Host "FAIL --version needs a display (platform not-a-platform exit $($displayProc.ExitCode))"
+            exit 1
+          }
           Invoke-Captured $app.FullName "--smoke" "smoke" "CimpleNote smoke: shown title=CimpleNote"
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -312,12 +345,8 @@ jobs:
     name: macos
     runs-on: macos-15
     timeout-minutes: 45
-    # cocoa QScreen::grabWindow on this runner captured a caret and a title
-    # edge and no glyphs (run 47474489811, artifact macos-screen-grab).
-    # The offscreen platform composites the widget backing store, which is
-    # the image that contains the typed glyphs. Core Text still supplies fonts.
-    env:
-      QT_QPA_PLATFORM: offscreen
+    # The grab test stays on offscreen (see the test step). This job does not
+    # set QT_QPA_PLATFORM, so the native cocoa step can run the real platform.
     steps:
       - uses: actions/checkout@v7
 
@@ -341,51 +370,33 @@ jobs:
       - name: Configure, build, and test
         run: |
           set -euxo pipefail
+          # cocoa QScreen::grabWindow on this runner captured a caret and a
+          # title edge and no glyphs (run 47474489811, artifact macos-screen-grab).
+          # The offscreen platform composites the widget backing store, which
+          # is the image that contains the typed glyphs. Core Text supplies
+          # the app's default font; this step does not call setFont and does
+          # not set QT_QPA_FONTDIR. On offscreen, grabWindow is the same
+          # backing store as QWidget::grab(), not an independent monitor capture.
+          # The macos-release test preset also sets QT_QPA_PLATFORM=offscreen.
+          export QT_QPA_PLATFORM=offscreen
           prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/macos"
           test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
           export CMAKE_PREFIX_PATH="${prefix}"
           export DYLD_FRAMEWORK_PATH="${prefix}/lib${DYLD_FRAMEWORK_PATH:+:${DYLD_FRAMEWORK_PATH}}"
           export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
-          font=""
-          for candidate in \
-            "/System/Library/Fonts/Supplemental/Arial.ttf" \
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf" \
-            "/Library/Fonts/Arial.ttf" \
-            "/System/Library/Fonts/Supplemental/Courier New.ttf" \
-            "/System/Library/Fonts/Helvetica.ttc"
-          do
-            if [ -f "${candidate}" ]; then
-              font="${candidate}"
-              break
-            fi
-          done
-          if [ -z "${font}" ]; then
-            echo "FAIL no Latin font file found on macOS"
-            exit 1
-          fi
-          export CIMPLENOTE_FONT_FILE="${font}"
-          echo "CIMPLENOTE_FONT_FILE=${CIMPLENOTE_FONT_FILE}"
+          # shellcheck source=ci/runtime_checks.sh
+          source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           cmake --preset macos-release
           cmake --build --preset macos-release
           ctest --preset macos-release --output-on-failure --verbose
-          first_file() {
-            local root="$1"
-            local name="$2"
-            local candidate=""
-            while IFS= read -r candidate; do
-              if [ -n "${candidate}" ] && [ -x "${candidate}" ]; then
-                printf '%s\n' "${candidate}"
-                return 0
-              fi
-            done < <(find "${root}" -type f -name "${name}")
-          }
-          app="$(first_file "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
-          tst="$(first_file "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
-          if [ -z "${app}" ]; then
+          app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
+          tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
+          if [ -z "${app}" ] || [ ! -x "${app}" ]; then
             echo "FAIL CimpleNote binary not found"
+            echo "FAIL doctor: binary does not exist: ${app}"
             exit 1
           fi
-          if [ -z "${tst}" ]; then
+          if [ -z "${tst}" ] || [ ! -x "${tst}" ]; then
             echo "FAIL tst_smoke binary not found"
             exit 1
           fi
@@ -396,14 +407,8 @@ jobs:
           printf 'version_status=%s\n' "${version_status}"
           printf 'version_output=%s\n' "${version_output}"
           expected_version="CimpleNote ${QT_VERSION} git $(git rev-parse HEAD)"
-          if [ "${version_status}" -ne 0 ]; then
-            echo "FAIL --version exit status ${version_status}"
-            exit 1
-          fi
-          if [ "${version_output}" != "${expected_version}" ]; then
-            echo "FAIL --version output [${version_output}] expected [${expected_version}]"
-            exit 1
-          fi
+          check_version_line "${version_output}" "${version_status}" "${expected_version}"
+          check_version_without_display "${app}"
           echo "CimpleNote --smoke"
           set +e
           smoke_output="$("${app}" --smoke)"
@@ -411,14 +416,7 @@ jobs:
           set -e
           printf 'smoke_status=%s\n' "${smoke_status}"
           printf 'smoke_output=%s\n' "${smoke_output}"
-          if [ "${smoke_status}" -ne 0 ]; then
-            echo "FAIL --smoke exit status ${smoke_status}"
-            exit 1
-          fi
-          if [ "${smoke_output}" != "CimpleNote smoke: shown title=CimpleNote" ]; then
-            echo "FAIL --smoke output [${smoke_output}] expected [CimpleNote smoke: shown title=CimpleNote]"
-            exit 1
-          fi
+          check_smoke_line "${smoke_output}" "${smoke_status}"
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           otool -L "${app}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
           otool -L "${tst}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
@@ -441,6 +439,44 @@ jobs:
           fi
           if [ ! -s "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke_screen.png" ]; then
             echo "FAIL missing tst_smoke_screen.png"
+            exit 1
+          fi
+
+      - name: Native cocoa smoke
+        run: |
+          set -euxo pipefail
+          # QT_QPA_PLATFORM is unset. The shipped binary must load cocoa.
+          unset QT_QPA_PLATFORM || true
+          prefix="${GITHUB_WORKSPACE}/.qt/${QT_VERSION}/macos"
+          export CMAKE_PREFIX_PATH="${prefix}"
+          export DYLD_FRAMEWORK_PATH="${prefix}/lib${DYLD_FRAMEWORK_PATH:+:${DYLD_FRAMEWORK_PATH}}"
+          export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+          # shellcheck source=ci/runtime_checks.sh
+          source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
+          if [ -z "${app}" ] || [ ! -x "${app}" ]; then
+            echo "FAIL CimpleNote binary not found"
+            echo "FAIL doctor: binary does not exist: ${app}"
+            exit 1
+          fi
+          errfile="${RUNNER_TEMP}/cimplenote-cocoa.err"
+          outfile="${RUNNER_TEMP}/cimplenote-cocoa.out"
+          set +e
+          "${app}" --smoke >"${outfile}" 2>"${errfile}"
+          smoke_status=$?
+          set -e
+          echo "native_smoke_status=${smoke_status}"
+          echo "native_smoke_stdout=$(cat "${outfile}")"
+          echo "native_smoke_stderr:"
+          cat "${errfile}"
+          smoke_output="$(cat "${outfile}")"
+          set +e
+          check_native_cocoa_log "${errfile}"
+          cocoa_status=$?
+          check_smoke_line "${smoke_output}" "${smoke_status}"
+          smoke_check=$?
+          set -e
+          if [ "${cocoa_status}" -ne 0 ] || [ "${smoke_check}" -ne 0 ]; then
             exit 1
           fi
 
@@ -511,13 +547,30 @@ jobs:
           test -f "${prefix}/lib/cmake/Qt6/Qt6Config.cmake"
           export CMAKE_PREFIX_PATH="${prefix}"
           export LD_LIBRARY_PATH="${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-          if [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            export CIMPLENOTE_FONT_FILE=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          else
+          font_dir="${RUNNER_TEMP}/cimplenote-fonts"
+          mkdir -p "${font_dir}"
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
             echo "FAIL no Latin font file found for CIMPLENOTE_FONT_FILE"
+            echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
-          echo "CIMPLENOTE_FONT_FILE=${CIMPLENOTE_FONT_FILE}"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "${font_dir}/DejaVuSans.ttf"
+          export QT_QPA_FONTDIR="${font_dir}"
+          font_conf="${RUNNER_TEMP}/cimplenote-fonts.conf"
+          mkdir -p "${RUNNER_TEMP}/cimplenote-fc-cache"
+          printf '%s\n' \
+            '<?xml version="1.0"?>' \
+            '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
+            '<fontconfig>' \
+            "  <dir>${font_dir}</dir>" \
+            "  <cachedir>${RUNNER_TEMP}/cimplenote-fc-cache</cachedir>" \
+            '</fontconfig>' \
+            > "${font_conf}"
+          export FONTCONFIG_FILE="${font_conf}"
+          echo "QT_QPA_FONTDIR=${QT_QPA_FONTDIR}"
+          echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
+          # shellcheck source=ci/runtime_checks.sh
+          source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
           # Clang selects the newest installed GCC. Pin it to the g++ that
           # provides libstdc++ so the link of the compiler itself succeeds.
           gcc_dir="$(dirname "$(g++ -print-file-name=libstdc++.so)")"
@@ -539,24 +592,14 @@ jobs:
           ctest --preset linux-sanitizers --output-on-failure --verbose
           ctest_status=$?
           set -e
-          first_file() {
-            local root="$1"
-            local name="$2"
-            local candidate=""
-            while IFS= read -r candidate; do
-              if [ -n "${candidate}" ] && [ -x "${candidate}" ]; then
-                printf '%s\n' "${candidate}"
-                return 0
-              fi
-            done < <(find "${root}" -type f -name "${name}")
-          }
-          app="$(first_file "${GITHUB_WORKSPACE}/build/linux-sanitizers" CimpleNote)"
-          tst="$(first_file "${GITHUB_WORKSPACE}/build/linux-sanitizers" tst_smoke)"
-          if [ -z "${app}" ]; then
+          app="$(first_executable "${GITHUB_WORKSPACE}/build/linux-sanitizers" CimpleNote)"
+          tst="$(first_executable "${GITHUB_WORKSPACE}/build/linux-sanitizers" tst_smoke)"
+          if [ -z "${app}" ] || [ ! -x "${app}" ]; then
             echo "FAIL CimpleNote binary not found"
+            echo "FAIL doctor: binary does not exist: ${app}"
             exit 1
           fi
-          if [ -z "${tst}" ]; then
+          if [ -z "${tst}" ] || [ ! -x "${tst}" ]; then
             echo "FAIL tst_smoke binary not found"
             exit 1
           fi
@@ -607,22 +650,9 @@ jobs:
           echo "asan_status=${asan_status}"
           test "${flag_status}" -eq 0
           test "${ctest_status}" -eq 0
-          if [ "${version_status}" -ne 0 ]; then
-            echo "FAIL --version exit status ${version_status}"
-            exit 1
-          fi
-          if [ "${version_output}" != "${expected_version}" ]; then
-            echo "FAIL --version output [${version_output}] expected [${expected_version}]"
-            exit 1
-          fi
-          if [ "${smoke_status}" -ne 0 ]; then
-            echo "FAIL --smoke exit status ${smoke_status}"
-            exit 1
-          fi
-          if [ "${smoke_output}" != "CimpleNote smoke: shown title=CimpleNote" ]; then
-            echo "FAIL --smoke output [${smoke_output}] expected [CimpleNote smoke: shown title=CimpleNote]"
-            exit 1
-          fi
+          check_version_line "${version_output}" "${version_status}" "${expected_version}"
+          check_version_without_display "${app}"
+          check_smoke_line "${smoke_output}" "${smoke_status}"
           test "${linkage_status}" -eq 0
           test "${asan_status}" -eq 0
           if [ ! -s "${CIMPLENOTE_ARTIFACT_DIR}/tst_smoke.png" ]; then

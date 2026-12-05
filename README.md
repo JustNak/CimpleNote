@@ -44,7 +44,9 @@ The `linux-debug` test preset sets `QT_QPA_PLATFORM=offscreen`.
 CimpleNote 6.12.1 git <40-character git SHA>
 ```
 
-The version is the runtime Qt version (`qVersion()`, 6.12.x). The git SHA is `git rev-parse HEAD` at configure time. It is the SHA baked into `cimplenote_build_id.h`.
+The version is the runtime Qt version (`qVersion()`, 6.12.x). The git SHA is `git rev-parse HEAD` at configure time. It is the SHA baked into `cimplenote_build_id.h`. `--version` is printed by `QCoreApplication` before `QApplication` is created, so it does not load a platform plugin and does not need a display.
+
+If `git` is missing, or `git rev-parse HEAD` is not 40 hex digits, configure still succeeds and the SHA is the literal `unknown`. If the work tree is dirty (`git status --porcelain` has a path other than `verify-out/`), the SHA is `<40 hex>-dirty`. Doctor fails on `unknown` and on the dirty marker.
 
 `CimpleNote --smoke` shows the window, waits until it is exposed, prints exactly
 
@@ -52,7 +54,11 @@ The version is the runtime Qt version (`qVersion()`, 6.12.x). The git SHA is `gi
 CimpleNote smoke: shown title=CimpleNote
 ```
 
-and exits 0. If the window is not shown, it exits non-zero. `--version` is handled before the window is created. `--smoke` is the path that shows it.
+on stdout and `platformName=<name>` on stderr, and exits 0. If the window is not shown, it exits non-zero. `--version` does not show the window. `--smoke` is the path that shows it.
+
+The grab test on macOS runs with `QT_QPA_PLATFORM=offscreen`. `QScreen::grabWindow` under cocoa on the GitHub macOS runner captured a caret and a title edge and no glyphs (Actions run 47474489811, artifact `macos-screen-grab`). Offscreen composites the widget backing store, which is the image that contains the typed glyphs. On offscreen, that screen grab is the same backing store as `QWidget::grab()`. It is not an independent capture of a monitor. A separate macOS step runs the shipped binary `--smoke` with `QT_QPA_PLATFORM` unset and requires stderr to contain the line `platformName=cocoa`.
+
+Linux and Windows offscreen use FreeType. The app does not choose a font. CI points `QT_QPA_FONTDIR` at one Latin face (DejaVu Sans, or Arial on Windows) so that face is the default. Linux offscreen also reads fonts through fontconfig, so CI sets `FONTCONFIG_FILE` to a config whose only directory is that same face. macOS offscreen uses Core Text, which ignores `QT_QPA_FONTDIR` and uses the runner's system fonts. The smoke test reads `editor->font()` as the window left it.
 
 macOS (Apple Clang, Release):
 

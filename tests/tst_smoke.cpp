@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
-#include <QFontDatabase>
 #include <QFontInfo>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -19,7 +18,6 @@
 #include <QPoint>
 #include <QRawFont>
 #include <QScreen>
-#include <QStringList>
 #include <QStyle>
 #include <QTest>
 
@@ -67,26 +65,124 @@ QString hexCode(uint point)
     return QStringLiteral("%1").arg(point, 4, 16, QLatin1Char('0')).toUpper();
 }
 
-bool loadRequestedFont(QPlainTextEdit *editor, QString *error)
+bool pixelIsInk(const QImage &image, int x, int y)
 {
-    const QString file = qEnvironmentVariable("CIMPLENOTE_FONT_FILE");
-    if (file.isEmpty()) {
+    const QRgb pixel = image.pixel(x, y);
+    return (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) < 600;
+}
+
+// A filled or outlined rectangle in the glyph's own bounding box.
+// The 16x16 stretch is not used here: a narrow letter such as "l" fills
+// that square and would look like a solid block. A thin stem is rejected
+// by its aspect ratio. A round letter misses the sharp corners.
+bool isRectangleBox(const QImage &image)
+{
+    int left = image.width();
+    int top = image.height();
+    int right = -1;
+    int bottom = -1;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (!pixelIsInk(image, x, y)) {
+                continue;
+            }
+            if (x < left) {
+                left = x;
+            }
+            if (y < top) {
+                top = y;
+            }
+            if (x > right) {
+                right = x;
+            }
+            if (y > bottom) {
+                bottom = y;
+            }
+        }
+    }
+    if (right < left || bottom < top) {
+        return false;
+    }
+    const int width = right - left + 1;
+    const int height = bottom - top + 1;
+    if (width < 8 || height < 8) {
+        return false;
+    }
+    const double aspect = static_cast<double>(width) / static_cast<double>(height);
+    const bool squareEnough = aspect >= 0.65 && aspect <= 1.55;
+    if (!squareEnough) {
+        return false;
+    }
+    const bool corners = pixelIsInk(image, left, top) && pixelIsInk(image, right, top)
+        && pixelIsInk(image, left, bottom) && pixelIsInk(image, right, bottom);
+    if (!corners) {
+        return false;
+    }
+    int topInk = 0;
+    int bottomInk = 0;
+    int leftInk = 0;
+    int rightInk = 0;
+    int ink = 0;
+    for (int y = top; y <= bottom; ++y) {
+        for (int x = left; x <= right; ++x) {
+            if (!pixelIsInk(image, x, y)) {
+                continue;
+            }
+            ++ink;
+            if (y == top) {
+                ++topInk;
+            }
+            if (y == bottom) {
+                ++bottomInk;
+            }
+            if (x == left) {
+                ++leftInk;
+            }
+            if (x == right) {
+                ++rightInk;
+            }
+        }
+    }
+    int inset = width < height ? width : height;
+    inset = inset / 5;
+    if (inset < 2) {
+        inset = 2;
+    }
+    int interior = 0;
+    int interiorInk = 0;
+    if (width > inset * 2 && height > inset * 2) {
+        for (int y = top + inset; y <= bottom - inset; ++y) {
+            for (int x = left + inset; x <= right - inset; ++x) {
+                ++interior;
+                if (pixelIsInk(image, x, y)) {
+                    ++interiorInk;
+                }
+            }
+        }
+    }
+    const bool sides = topInk * 4 >= width * 3 && bottomInk * 4 >= width * 3
+        && leftInk * 4 >= height * 3 && rightInk * 4 >= height * 3;
+    const bool emptyInterior = interior > 0 && interiorInk * 5 <= interior;
+    const bool filledInterior = interior > 0 && interiorInk * 20 >= interior * 17;
+    const int area = width * height;
+    const bool outlined = sides && emptyInterior;
+    const bool filled = filledInterior && ink * 20 >= area * 17;
+    return outlined || filled;
+}
+
+bool imageIsSingleColour(const QImage &image)
+{
+    if (image.isNull() || image.width() < 1 || image.height() < 1) {
         return true;
     }
-    const int id = QFontDatabase::addApplicationFont(file);
-    if (id < 0) {
-        *error = QStringLiteral("FAIL CIMPLENOTE_FONT_FILE did not load: ") + file;
-        return false;
+    const QRgb first = image.pixel(0, 0);
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (image.pixel(x, y) != first) {
+                return false;
+            }
+        }
     }
-    const QStringList families = QFontDatabase::applicationFontFamilies(id);
-    if (families.isEmpty()) {
-        *error = QStringLiteral("FAIL CIMPLENOTE_FONT_FILE has no families: ") + file;
-        return false;
-    }
-    QFont font(families.constFirst());
-    font.setStyleStrategy(QFont::NoFontMerging);
-    font.setPointSize(12);
-    editor->setFont(font);
     return true;
 }
 
@@ -217,19 +313,15 @@ bool glyphsAreRealText(const QFont &font, QString *error)
 {
     const QFontMetrics metrics(font);
     const QString family = QFontInfo(font).family();
-    const QString fontFile = qEnvironmentVariable("CIMPLENOTE_FONT_FILE");
-    QRawFont raw;
-    if (!fontFile.isEmpty()) {
-        raw = QRawFont(fontFile, 16.0, QFont::PreferNoHinting);
-    } else {
-        raw = QRawFont::fromFont(font);
-    }
+    const QRawFont raw = QRawFont::fromFont(font);
     if (!raw.isValid()) {
         *error = QStringLiteral("FAIL editor font \"%1\" has no raw font for a .notdef comparison").arg(family);
         return false;
     }
 
-    const QImage notdefInk = normalizedInk(rasterGlyphIndex(raw, 0));
+    const QImage notdefRaster = rasterGlyphIndex(raw, 0);
+    const QImage notdefInk = normalizedInk(notdefRaster);
+    const bool notdefBlank = inkPixels(notdefRaster) < 1;
     const QList<uint> points = QStringLiteral("CimpleNote grab").toUcs4();
     for (const uint point : points) {
         if (point == 0x20u) {
@@ -251,6 +343,13 @@ bool glyphsAreRealText(const QFont &font, QString *error)
         const QImage drawn = rasterGlyph(font, point);
         if (inkPixels(glyph) < 1 && inkPixels(drawn) < 1) {
             *error = QStringLiteral("FAIL editor font \"%1\" glyph U+%2 has no ink").arg(family, hexCode(point));
+            return false;
+        }
+        // A blank .notdef makes the pixel compare useless: a rectangle is
+        // far from an empty glyph, so it would look like real text.
+        if (notdefBlank && (isRectangleBox(glyph) || isRectangleBox(drawn))) {
+            *error = QStringLiteral("FAIL editor font \"%1\" glyph U+%2 renders as a rectangle box")
+                         .arg(family, hexCode(point));
             return false;
         }
         // Binarized 16x16 ink. A copied .notdef outline differs by 0.
@@ -325,6 +424,7 @@ void SmokeTest::showsEmptyEditor()
     QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
     QVERIFY(window.isVisible());
     QCOMPARE(window.windowTitle(), QStringLiteral("CimpleNote"));
+    QCOMPARE(window.objectName(), QStringLiteral("mainWindow"));
 
     QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
@@ -332,16 +432,11 @@ void SmokeTest::showsEmptyEditor()
     QCOMPARE(editor->toPlainText(), QStringLiteral(""));
 
     QString fontError;
-    const bool fontLoaded = loadRequestedFont(editor, &fontError);
-    const QByteArray fontErrorBytes = fontError.toUtf8();
-    QVERIFY2(fontLoaded, fontErrorBytes.constData());
-
     const QColor base = editor->palette().color(QPalette::Base);
     qInfo().noquote() << "platformName=" << QGuiApplication::platformName()
                       << "style=" << window.style()->name()
                       << "paletteBase=" << base.name(QColor::HexRgb)
-                      << "fontFamily=" << QFontInfo(editor->font()).family()
-                      << "fontFile=" << qEnvironmentVariable("CIMPLENOTE_FONT_FILE");
+                      << "fontFamily=" << QFontInfo(editor->font()).family();
 
     const QImage emptyImage = grabbedImage(window.grab());
     const QRgb baseRgb = base.rgb();
@@ -391,6 +486,10 @@ void SmokeTest::showsEmptyEditor()
     const int overlap = textInkOverlapPercent(emptyImage, textImage, screenImage, baseRgb);
     qInfo().noquote() << "screenGrab=" << screenImage.width() << "x" << screenImage.height()
                       << "textInkOverlapPercent=" << overlap;
+    // On the offscreen platform, grabWindow reads the same backing store as
+    // QWidget::grab(). It is not a second capture of a monitor. A solid
+    // frame still has to fail: every non-base pixel would otherwise "overlap".
+    QVERIFY2(!imageIsSingleColour(screenImage), "FAIL QScreen::grabWindow is a single colour");
     QVERIFY2(overlap >= 40, "FAIL QScreen::grabWindow is missing the typed text ink");
 
     const QString screenPath = QDir(directory).filePath(QStringLiteral("tst_smoke_screen.png"));
