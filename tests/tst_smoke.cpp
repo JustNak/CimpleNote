@@ -482,8 +482,7 @@ void SmokeTest::showsEmptyEditor()
     QVERIFY2(screen != nullptr, "FAIL QScreen::grabWindow has no window.screen()");
     const QPixmap screenGrab = screen->grabWindow(window.winId());
     QVERIFY2(!screenGrab.isNull(), "FAIL QScreen::grabWindow returned a null pixmap");
-    QImage screenImage = grabbedImage(screenGrab);
-    screenImage.fill(Qt::black);
+    const QImage screenImage = grabbedImage(screenGrab);
     const int overlap = textInkOverlapPercent(emptyImage, textImage, screenImage, baseRgb);
     qInfo().noquote() << "screenGrab=" << screenImage.width() << "x" << screenImage.height()
                       << "textInkOverlapPercent=" << overlap;
