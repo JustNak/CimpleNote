@@ -159,21 +159,14 @@ set +e
 cmake --workflow --preset linux-debug
 workflow_status=$?
 set -e
-configure_status=${workflow_status}
-build_status=${workflow_status}
-log "configure_status=${configure_status}"
-log "build_status=${build_status}"
+log "workflow_status=${workflow_status}"
+if [ "${workflow_status}" -ne 0 ]; then
+  log "FAIL doctor: cmake --workflow exited ${workflow_status}"
+  exit 1
+fi
 
 if [ ! -x "${APP}" ]; then
   log "FAIL doctor: binary does not exist: ${APP}"
-  exit 1
-fi
-if [ "${configure_status}" -ne 0 ]; then
-  log "FAIL doctor: cmake configure exited ${configure_status}"
-  exit 1
-fi
-if [ "${build_status}" -ne 0 ]; then
-  log "FAIL doctor: cmake --build exited ${build_status}"
   exit 1
 fi
 
