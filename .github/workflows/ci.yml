@@ -80,6 +80,7 @@ jobs:
           echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
           # shellcheck source=ci/runtime_checks.sh
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          echo dirty > "${GITHUB_WORKSPACE}/untracked-dirty.txt"
           if doctor_tree_is_dirty "${GITHUB_WORKSPACE}"; then
             echo "FAIL doctor: working tree is dirty"
             head_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
