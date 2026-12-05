@@ -73,6 +73,7 @@ int main(int argc, char *argv[])
     QApplication application(argc, argv);
     const bool smoke = argumentIsSmoke(application.arguments());
     MainWindow window;
+    window.show();
     if (smoke) {
         return runSmoke(window);
     }
