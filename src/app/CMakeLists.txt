@@ -17,30 +17,25 @@ if(Git_FOUND)
         AND CIMPLENOTE_GIT_SHA_LENGTH EQUAL 40
         AND CIMPLENOTE_GIT_SHA_RAW MATCHES "^[0-9a-fA-F]+$")
         set(CIMPLENOTE_GIT_SHA "${CIMPLENOTE_GIT_SHA_RAW}")
+        # porcelain=v1 -z. OUTPUT_VARIABLE strips NUL, so the bytes go to a
+        # file and come back as hex. A quoted path under verify-out/ is not
+        # dirty; only a path outside that directory is.
+        set(CIMPLENOTE_GIT_STATUS_FILE "${CMAKE_BINARY_DIR}/cimplenote-git-status.z")
         execute_process(
-            COMMAND "${GIT_EXECUTABLE}" status --porcelain
+            COMMAND "${GIT_EXECUTABLE}" status --porcelain=v1 -z
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-            OUTPUT_VARIABLE CIMPLENOTE_GIT_PORCELAIN
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET)
-        string(REPLACE "\r" "" CIMPLENOTE_GIT_PORCELAIN "${CIMPLENOTE_GIT_PORCELAIN}")
-        set(CIMPLENOTE_GIT_DIRTY FALSE)
-        if(NOT CIMPLENOTE_GIT_PORCELAIN STREQUAL "")
-            string(REPLACE "\n" ";" CIMPLENOTE_GIT_PORCELAIN_LINES "${CIMPLENOTE_GIT_PORCELAIN}")
-            foreach(CIMPLENOTE_GIT_LINE IN LISTS CIMPLENOTE_GIT_PORCELAIN_LINES)
-                if(CIMPLENOTE_GIT_LINE STREQUAL "")
-                    continue()
-                endif()
-                string(LENGTH "${CIMPLENOTE_GIT_LINE}" CIMPLENOTE_GIT_LINE_LENGTH)
-                if(CIMPLENOTE_GIT_LINE_LENGTH LESS 4)
-                    set(CIMPLENOTE_GIT_DIRTY TRUE)
-                    continue()
-                endif()
-                string(SUBSTRING "${CIMPLENOTE_GIT_LINE}" 3 -1 CIMPLENOTE_GIT_PATH)
-                if(NOT CIMPLENOTE_GIT_PATH MATCHES "^verify-out(/|$)")
-                    set(CIMPLENOTE_GIT_DIRTY TRUE)
-                endif()
-            endforeach()
+            OUTPUT_FILE "${CIMPLENOTE_GIT_STATUS_FILE}"
+            ERROR_QUIET
+            RESULT_VARIABLE CIMPLENOTE_GIT_PORCELAIN_STATUS)
+        set(CIMPLENOTE_GIT_DIRTY TRUE)
+        if(CIMPLENOTE_GIT_PORCELAIN_STATUS EQUAL 0)
+            file(READ "${CIMPLENOTE_GIT_STATUS_FILE}" CIMPLENOTE_GIT_PORCELAIN_HEX HEX)
+            include("${CMAKE_SOURCE_DIR}/cmake/GitStatus.cmake")
+            cimplenote_porcelain_z_is_dirty(
+                "${CIMPLENOTE_GIT_PORCELAIN_HEX}" CIMPLENOTE_GIT_DIRTY_NUM)
+            if(CIMPLENOTE_GIT_DIRTY_NUM EQUAL 0)
+                set(CIMPLENOTE_GIT_DIRTY FALSE)
+            endif()
         endif()
         if(CIMPLENOTE_GIT_DIRTY)
             set(CIMPLENOTE_GIT_SHA "${CIMPLENOTE_GIT_SHA_RAW}-dirty")

@@ -3,7 +3,7 @@
 # Evidence is verify-out/<HEAD>/ and is kept. A dirty tree never creates that
 # directory. Cleanup kills only PIDs this script started and recorded.
 
-set -uo pipefail
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 cd "${ROOT}"
@@ -14,6 +14,21 @@ export LD_LIBRARY_PATH="${PREFIX}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
 if [ -z "${QT_QPA_FONTDIR:-}" ] && [ -d /usr/share/fonts/truetype/dejavu ]; then
   export QT_QPA_FONTDIR=/usr/share/fonts/truetype/dejavu
+fi
+# fontconfig keeps the system default unless FONTCONFIG_FILE lists only the
+# Latin face directory. QT_QPA_FONTDIR alone does not change that cache.
+if [ "$(uname -s)" = "Linux" ] && [ -z "${FONTCONFIG_FILE:-}" ] && [ -n "${QT_QPA_FONTDIR:-}" ]; then
+  font_conf="$(mktemp)"
+  font_cache="$(mktemp -d)"
+  printf '%s\n' \
+    '<?xml version="1.0"?>' \
+    '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
+    '<fontconfig>' \
+    "  <dir>${QT_QPA_FONTDIR}</dir>" \
+    "  <cachedir>${font_cache}</cachedir>" \
+    '</fontconfig>' \
+    > "${font_conf}"
+  export FONTCONFIG_FILE="${font_conf}"
 fi
 
 # shellcheck source=ci/runtime_checks.sh
@@ -32,6 +47,7 @@ log() {
 
 cleanup() {
   local status=$?
+  set +e
   local pid=""
   if [ "${#PIDS[@]}" -gt 0 ]; then
     for pid in "${PIDS[@]}"; do

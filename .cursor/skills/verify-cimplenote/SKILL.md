@@ -37,7 +37,7 @@ Teardown for this short process is the process exiting. If a run is still alive,
 
 Run doctor before the first drive and again after a drive that fails.
 
-1. The work tree is clean. `git status --porcelain` must be empty after ignoring paths under `verify-out/`. If it is not, doctor fails with `FAIL doctor: working tree is dirty` and does not create `verify-out/<HEAD>/`.
+1. The work tree is clean. `git status --porcelain=v1 -z` must be empty after ignoring paths under `verify-out/`. `-z` is required because a path with a space is quoted without it, and the quotes make a `verify-out/` path look dirty. If the tree is dirty, doctor fails with `FAIL doctor: working tree is dirty` and does not create `verify-out/<HEAD>/`.
 2. `build/linux-debug/src/app/CimpleNote` exists and is executable. A missing binary fails with `FAIL doctor: binary does not exist: <path>`. This check runs after configure and build, including when those commands fail, so the missing-binary result is reachable.
 3. `./build/linux-debug/src/app/CimpleNote --version` exits 0 without a display. It is implemented with `QCoreApplication` before `QApplication`, and it still exits 0 when `QT_QPA_PLATFORM=not-a-platform`. The line is `CimpleNote <qt> git <sha>`.
 4. `<qt>` matches `6.12.` followed by a number.

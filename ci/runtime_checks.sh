@@ -13,27 +13,77 @@ first_executable() {
   done < <(find "${root}" -type f -name "${name}")
 }
 
-# Dirty when git status --porcelain has a path other than verify-out/.
+# Dirty when git status --porcelain=v1 -z has a path other than verify-out/.
+# -z keeps spaces intact. Porcelain without -z quotes those paths, and a
+# quoted verify-out path does not match the verify-out/ prefix.
 # Returns 0 when dirty, 1 when clean. Ignored files are not listed.
+# A rename or copy is two NUL records; the original path is checked too.
 doctor_tree_is_dirty() {
   local root="$1"
-  local line=""
+  local entry=""
   local path=""
-  while IFS= read -r line; do
-    if [ -z "${line}" ]; then
+  local xy=""
+  local expect_orig=0
+  local dirty=0
+  local status_file=""
+  status_file="$(mktemp)"
+  if ! git -C "${root}" status --porcelain=v1 -z >"${status_file}"; then
+    rm -f "${status_file}"
+    return 0
+  fi
+  while IFS= read -r -d '' entry || [ -n "${entry}" ]; do
+    if [ -z "${entry}" ]; then
+      dirty=1
       continue
     fi
-    path="${line:3}"
-    case "${path}" in
-      verify-out|verify-out/*)
+    if [ "${expect_orig}" -eq 1 ]; then
+      path="${entry}"
+      expect_orig=0
+    else
+      if [ "${#entry}" -lt 4 ]; then
+        dirty=1
         continue
-        ;;
-      *)
-        return 0
-        ;;
+      fi
+      xy="${entry:0:1}"
+      path="${entry:3}"
+      case "${xy}" in
+        R|C) expect_orig=1 ;;
+      esac
+    fi
+    case "${path}" in
+      verify-out|verify-out/*) ;;
+      *) dirty=1 ;;
     esac
-  done < <(git -C "${root}" status --porcelain)
+  done < "${status_file}"
+  rm -f "${status_file}"
+  if [ "${expect_orig}" -eq 1 ] || [ "${dirty}" -eq 1 ]; then
+    return 0
+  fi
   return 1
+}
+
+# Run a command and return 124 when it is still alive after the limit.
+# GNU timeout is used when it exists. macOS runners do not ship it.
+run_bounded() {
+  local seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "${seconds}s" "$@"
+    return $?
+  fi
+  "$@" &
+  local pid=$!
+  local elapsed=0
+  while kill -0 "${pid}" 2>/dev/null; do
+    if [ "${elapsed}" -ge "${seconds}" ]; then
+      kill "${pid}" 2>/dev/null || true
+      wait "${pid}" 2>/dev/null || true
+      return 124
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  wait "${pid}"
 }
 
 # Print every failing --version assertion. Return 0 only when all pass.

@@ -56,7 +56,6 @@ jobs:
           font_dir="${RUNNER_TEMP}/cimplenote-fonts"
           mkdir -p "${font_dir}"
           if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            echo "FAIL no Latin font file found for CIMPLENOTE_FONT_FILE"
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
@@ -80,6 +79,8 @@ jobs:
           echo "FONTCONFIG_FILE=${FONTCONFIG_FILE}"
           # shellcheck source=ci/runtime_checks.sh
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
+          bash "${GITHUB_WORKSPACE}/ci/selftest_git_status.sh"
+          python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
           if doctor_tree_is_dirty "${GITHUB_WORKSPACE}"; then
             echo "FAIL doctor: working tree is dirty"
             head_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
@@ -285,14 +286,27 @@ jobs:
           $displayProc = New-Object System.Diagnostics.Process
           $displayProc.StartInfo = $displayInfo
           [void]$displayProc.Start()
-          [void]$displayProc.StandardOutput.ReadToEnd()
-          [void]$displayProc.StandardError.ReadToEnd()
-          $displayProc.WaitForExit()
+          # Read both pipes on background tasks. ReadToEnd() before
+          # WaitForExit() deadlocks when the child fills a pipe, and
+          # WaitForExit() with no timeout waits forever when it hangs.
+          $displayOutTask = $displayProc.StandardOutput.ReadToEndAsync()
+          $displayErrTask = $displayProc.StandardError.ReadToEndAsync()
+          if (-not $displayProc.WaitForExit(30000)) {
+            try { $displayProc.Kill() } catch {}
+            try { [void]$displayProc.WaitForExit(5000) } catch {}
+            if ($null -eq $savedPlatform) { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue } else { $env:QT_QPA_PLATFORM = $savedPlatform }
+            Write-Host "FAIL --version needs a display (platform not-a-platform timed out)"
+            exit 1
+          }
+          [void]$displayProc.WaitForExit()
+          [void]$displayOutTask.Result
+          [void]$displayErrTask.Result
           if ($null -eq $savedPlatform) { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue } else { $env:QT_QPA_PLATFORM = $savedPlatform }
           if ($displayProc.ExitCode -ne 0) {
             Write-Host "FAIL --version needs a display (platform not-a-platform exit $($displayProc.ExitCode))"
             exit 1
           }
+          Write-Host "PASS --version does not need a display"
           Invoke-Captured $app.FullName "--smoke" "smoke" "CimpleNote smoke: shown title=CimpleNote"
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -411,9 +425,16 @@ jobs:
           check_version_without_display "${app}"
           echo "CimpleNote --smoke"
           set +e
-          smoke_output="$("${app}" --smoke)"
+          smoke_output="$(run_bounded 30 "${app}" --smoke)"
           smoke_status=$?
           set -e
+          if [ "${smoke_status}" -eq 124 ]; then
+            echo "FAIL --smoke timed out"
+            exit 1
+          fi
+          if [ "${smoke_status}" -eq 0 ]; then
+            echo "PASS --smoke within 30s"
+          fi
           printf 'smoke_status=%s\n' "${smoke_status}"
           printf 'smoke_output=%s\n' "${smoke_output}"
           check_smoke_line "${smoke_output}" "${smoke_status}"
@@ -462,9 +483,16 @@ jobs:
           errfile="${RUNNER_TEMP}/cimplenote-cocoa.err"
           outfile="${RUNNER_TEMP}/cimplenote-cocoa.out"
           set +e
-          "${app}" --smoke >"${outfile}" 2>"${errfile}"
+          run_bounded 30 "${app}" --smoke >"${outfile}" 2>"${errfile}"
           smoke_status=$?
           set -e
+          if [ "${smoke_status}" -eq 124 ]; then
+            echo "FAIL native cocoa --smoke timed out"
+            exit 1
+          fi
+          if [ "${smoke_status}" -eq 0 ]; then
+            echo "PASS native cocoa --smoke within 30s"
+          fi
           echo "native_smoke_status=${smoke_status}"
           echo "native_smoke_stdout=$(cat "${outfile}")"
           echo "native_smoke_stderr:"
@@ -550,7 +578,6 @@ jobs:
           font_dir="${RUNNER_TEMP}/cimplenote-fonts"
           mkdir -p "${font_dir}"
           if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            echo "FAIL no Latin font file found for CIMPLENOTE_FONT_FILE"
             echo "FAIL no Latin font file found for QT_QPA_FONTDIR"
             exit 1
           fi
@@ -579,6 +606,7 @@ jobs:
             *) echo "FAIL g++ did not report a libstdc++ path"; exit 1 ;;
           esac
           export CXXFLAGS="--gcc-install-dir=${gcc_dir}"
+          CIMPLENOTE_REQUIRE_CLANG=1 python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
           cmake --preset linux-sanitizers
           cmake --build --preset linux-sanitizers
           set +e
@@ -588,6 +616,9 @@ jobs:
           flag_status=$?
           set -e
           echo "sanitizer-flag-check status=${flag_status}"
+          CIMPLENOTE_REQUIRE_CLANG=1 python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py" \
+            --compile-commands "${GITHUB_WORKSPACE}/build/linux-sanitizers/compile_commands.json" \
+            --workspace "${GITHUB_WORKSPACE}"
           set +e
           ctest --preset linux-sanitizers --output-on-failure --verbose
           ctest_status=$?
