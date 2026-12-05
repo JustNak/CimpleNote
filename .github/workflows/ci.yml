@@ -99,8 +99,7 @@ jobs:
             fi
             exit 1
           fi
-          cmake --preset linux-debug
-          cmake --build --preset linux-debug
+          cmake --workflow --preset linux-debug
           ctest --preset linux-debug --output-on-failure --verbose
           app="$(first_executable "${GITHUB_WORKSPACE}/build/linux-debug" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/linux-debug" tst_smoke)"
@@ -223,9 +222,7 @@ jobs:
           if (-not (Test-Path $marker)) { Write-Host "FAIL missing $marker"; exit 1 }
           $env:CMAKE_PREFIX_PATH = $prefix
           $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
-          cmake --preset windows-release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset windows-release
+          cmake --workflow --preset windows-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset windows-release --output-on-failure --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -417,8 +414,7 @@ jobs:
           export DYLD_LIBRARY_PATH="${prefix}/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
           # shellcheck source=ci/runtime_checks.sh
           source "${GITHUB_WORKSPACE}/ci/runtime_checks.sh"
-          cmake --preset macos-release
-          cmake --build --preset macos-release
+          cmake --workflow --preset macos-release
           ctest --preset macos-release --output-on-failure --verbose
           app="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" CimpleNote)"
           tst="$(first_executable "${GITHUB_WORKSPACE}/build/macos-release" tst_smoke)"
@@ -628,8 +624,7 @@ jobs:
           esac
           export CXXFLAGS="--gcc-install-dir=${gcc_dir}"
           CIMPLENOTE_REQUIRE_CLANG=1 python3 "${GITHUB_WORKSPACE}/ci/selftest_sanitizer_flags.py"
-          cmake --preset linux-sanitizers
-          cmake --build --preset linux-sanitizers
+          cmake --workflow --preset linux-sanitizers
           set +e
           python3 "${GITHUB_WORKSPACE}/ci/check_sanitizer_flags.py" \
             "${GITHUB_WORKSPACE}/build/linux-sanitizers/compile_commands.json" \
