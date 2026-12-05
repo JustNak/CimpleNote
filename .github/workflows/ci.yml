@@ -464,34 +464,74 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import shlex
           import sys
           workspace = os.environ["GITHUB_WORKSPACE"]
-          src_root = os.path.join(workspace, "src") + os.sep
-          tests_root = os.path.join(workspace, "tests") + os.sep
+          db_path = os.path.join(workspace, "build", "linux-sanitizers", "compile_commands.json")
+          expected = [
+              "src/app/MainWindow.cpp",
+              "src/app/main.cpp",
+              "tests/tst_smoke.cpp",
+          ]
           required = [
               "-fsanitize=address,undefined",
-              "-fno-sanitize=vptr",
               "-fno-sanitize-recover=all",
+              "-fno-omit-frame-pointer",
+              "-fno-sanitize=vptr",
+              "-Wall",
+              "-Wextra",
+              "-Wpedantic",
+              "-Wconversion",
+              "-Wshadow",
+              "-Werror",
           ]
-          with open("build/linux-sanitizers/compile_commands.json", encoding="utf-8") as handle:
+          if not os.path.isfile(db_path):
+              print("FAIL missing compile database " + db_path, flush=True)
+              sys.exit(1)
+          with open(db_path, encoding="utf-8") as handle:
               commands = json.load(handle)
+          if not isinstance(commands, list) or len(commands) == 0:
+              print("FAIL empty compile database", flush=True)
+              sys.exit(1)
+
+          def argv(entry):
+              arguments = entry.get("arguments")
+              if isinstance(arguments, list):
+                  return [str(item) for item in arguments]
+              command = entry.get("command")
+              if isinstance(command, str) and command:
+                  return shlex.split(command)
+              return []
+
+          by_file = {path: [] for path in expected}
           matched = 0
-          failed = 0
           for entry in commands:
-              path = os.path.abspath(entry["file"])
-              if not (path.startswith(src_root) or path.startswith(tests_root)):
+              raw = entry.get("file")
+              if not isinstance(raw, str) or raw == "":
+                  continue
+              directory = entry.get("directory", workspace)
+              absolute = raw if os.path.isabs(raw) else os.path.join(directory, raw)
+              relative = os.path.relpath(os.path.abspath(absolute), workspace).replace(os.sep, "/")
+              if relative not in by_file:
                   continue
               matched += 1
-              missing = [flag for flag in required if flag not in entry["command"]]
-              relative = os.path.relpath(path, workspace)
-              if missing:
-                  failed += 1
-                  print("FAIL " + relative + " missing " + ", ".join(missing), flush=True)
-              else:
-                  print("PASS " + relative, flush=True)
+              by_file[relative].append(set(argv(entry)))
+          failed = False
           if matched == 0:
-              print("FAIL no translation units under src/ or tests/", flush=True)
-              sys.exit(1)
+              print("FAIL no translation units matched", flush=True)
+              failed = True
+          for path in expected:
+              argsets = by_file[path]
+              if not argsets:
+                  print("FAIL " + path + " missing from compile database", flush=True)
+                  failed = True
+                  continue
+              missing = [flag for flag in required if any(flag not in tokens for tokens in argsets)]
+              if missing:
+                  print("FAIL " + path + " missing " + ", ".join(missing), flush=True)
+                  failed = True
+              else:
+                  print("PASS " + path, flush=True)
           if failed:
               sys.exit(1)
           PY
