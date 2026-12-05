@@ -4,9 +4,11 @@
 Each mutant must fail, and the failure lines must name that case's token and
 translation unit. A run that exits 0, or that prints any other line, fails
 this selftest. The synthetic good database must pass, including when
-``-fno-sanitize-recover=all`` is placed before ``-fsanitize=address,undefined``.
-``clang++-18 -###`` confirms that order is clean. When --compile-commands is
-set, the real CMake database must pass too, and this script prints that cc1 line.
+The CMake order is the passing control. Placing ``-fno-sanitize-recover=all``
+before ``-fsanitize=address,undefined`` is a reordered token: the driver check
+fails and names that token, while ``clang++-18 -###`` stays clean. When
+--compile-commands is set, the real CMake database and its link.txt lines must
+pass too, and this script prints that cc1 line.
 
 ``-Wno-error=deprecated-declarations`` is rejected on purpose. It is a
 ``-Wno-error*`` token.
@@ -81,37 +83,11 @@ def clang_path():
     return checker.clang_binary()
 
 
-def good_tokens(tu):
-    return [
-        "clang++-18",
-        "-DQT_CORE_LIB",
-        "-I/opt/qt/include",
-        "-isystem",
-        "/opt/qt/include/QtCore",
-        "-g",
-        "-std=c++20",
-        "-fdiagnostics-color=always",
-        "-MD",
-        "-MT",
-        tu + ".o",
-        "-MF",
-        tu + ".o.d",
-        "-fsanitize=address,undefined",
-        "-fno-sanitize-recover=all",
-        "-fno-omit-frame-pointer",
-        "-fno-sanitize=vptr",
-        "-Wall",
-        "-Wextra",
-        "-Wpedantic",
-        "-Wconversion",
-        "-Wshadow",
-        "-Werror",
-        "-fPIC",
-        "-o",
-        tu + ".o",
-        "-c",
-        tu,
-    ]
+QT = "/opt/qt/6.12.1/gcc_64"
+
+
+def good_tokens(tu, source, binary):
+    return checker.compile_argv(tu, source, binary, QT)
 
 
 def command_entry(workspace, tu, tokens):
@@ -122,12 +98,24 @@ def command_entry(workspace, tu, tokens):
     }
 
 
-def database(workspace, main_tokens, extra_main=None):
-    entries = [command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp"))]
+def database(workspace, binary, main_tokens, extra_main=None):
+    entries = [
+        command_entry(
+            workspace,
+            "src/app/MainWindow.cpp",
+            good_tokens("src/app/MainWindow.cpp", workspace, binary),
+        )
+    ]
     entries.append(command_entry(workspace, TU, main_tokens))
     if extra_main is not None:
         entries.append(extra_main)
-    entries.append(command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")))
+    entries.append(
+        command_entry(
+            workspace,
+            "tests/tst_smoke.cpp",
+            good_tokens("tests/tst_smoke.cpp", workspace, binary),
+        )
+    )
     return entries
 
 
@@ -193,8 +181,27 @@ def prepare_tree(directory):
         handle.write("-w\n")
 
 
-def build_cases(workspace):
-    base = good_tokens(TU)
+def insert_after(tokens, anchor, flag):
+    rewritten = []
+    for token in tokens:
+        rewritten.append(token)
+        if token == anchor:
+            rewritten.append(flag)
+    return rewritten
+
+
+def move_before(tokens, flag, anchor):
+    body = [token for token in tokens if token != flag]
+    rewritten = []
+    for token in body:
+        if token == anchor:
+            rewritten.append(flag)
+        rewritten.append(token)
+    return rewritten
+
+
+def build_cases(workspace, binary):
+    base = good_tokens(TU, workspace, binary)
     cases = []
 
     def add(name, tokens, main_lines, must_fail=True):
@@ -207,7 +214,21 @@ def build_cases(workspace):
         return "FAIL " + TU + " cc1 contains token " + token
 
     add("synthetic-good", base, [], must_fail=False)
-    add("recover-before-sanitize", reorder_recover(base), [], must_fail=False)
+    # cc1 for this order has no -fsanitize-recover= and no vptr. The driver
+    # list is still rejected because the token is not in CMake's order.
+    add("recover-before-sanitize", reorder_recover(base), [
+        "FAIL " + TU + " reordered token -fno-sanitize-recover=all",
+    ])
+    add("reorder-werror", move_before(base, "-Werror", "-Wall"), [
+        "FAIL " + TU + " reordered token -Werror",
+    ])
+    add("extra-o1", insert_after(base, "-g", "-O1"), [fail("-O1")])
+    add("warn-no-everything", base + ["--warn-no-everything"], [fail("--warn-no-everything")])
+    add(
+        "std-not-cxx20",
+        ["-std=c++17" if token == "-std=c++20" else token for token in base],
+        [fail("-std=c++17"), "FAIL " + TU + " missing -std=c++20"],
+    )
 
     appended = [
         ("omit-frame-pointer", "-fomit-frame-pointer", [
@@ -292,7 +313,10 @@ def build_cases(workspace):
         cc1("-fsanitize-recover=address"),
     ])
     add("mt-werror", [token for token in base if token != "-Werror"] + ["-MT", "-Werror"], [
+        "FAIL " + TU + " contains token -MT",
+        "FAIL " + TU + " contains token -Werror",
         "FAIL " + TU + " missing -Werror",
+        "FAIL " + TU + " cc1 missing -Werror",
     ])
     add("missing-werror", [token for token in base if token != "-Werror"], [
         "FAIL " + TU + " missing -Werror",
@@ -319,16 +343,51 @@ def build_cases(workspace):
     return cases
 
 
-def gcc_install_tokens():
+def _write_link_tree(binary, qt, extra=None):
+    for name, relative in checker.LINK_FILES:
+        path = os.path.join(binary, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if name == "cimplenote_window":
+            lines = [
+                " ".join([
+                    "/usr/bin/ar",
+                    "qc",
+                    "libcimplenote_window.a",
+                    "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
+                    "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
+                ]),
+                "/usr/bin/ranlib libcimplenote_window.a",
+            ]
+        else:
+            body = checker.link_body(name, qt)
+            if extra and name == "CimpleNote":
+                body = [body[0], body[1], extra, *body[2:]]
+            lines = [shlex.join(["/usr/bin/clang++-18", *body])]
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+
+def gcc_install_case(source, binary):
+    """The pinned gcc dir passes. A different dir fails and names that token."""
     try:
         lib = subprocess.check_output(["g++", "-print-file-name=libstdc++.so"], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         return None
-    directory = os.path.dirname(lib)
-    if not directory or not os.path.isdir(directory):
+    found = os.path.dirname(lib)
+    if not found or not os.path.isdir(found):
         return None
-    tokens = good_tokens(TU)
-    return [tokens[0], "--gcc-install-dir=" + directory, *tokens[1:]]
+    tokens = good_tokens(TU, source, binary)
+    if found == checker.GCC_INSTALL_DIR:
+        return tokens, framed([]), False
+    swapped = [
+        "--gcc-install-dir=" + found if token.startswith("--gcc-install-dir=") else token
+        for token in tokens
+    ]
+    expected = framed([
+        "FAIL " + TU + " contains token --gcc-install-dir=" + found,
+        "FAIL " + TU + " missing " + checker.GCC_INSTALL,
+    ])
+    return swapped, expected, True
 
 
 def main():
@@ -383,13 +442,18 @@ def main():
             print("SKIP sanitizer flag selftest", flush=True)
             return 0
 
+        binary = directory
         fixtures = []
-        for name, tokens, expected, must_fail in build_cases(workspace):
-            path = write_db(directory, name, database(workspace, tokens))
+        for name, tokens, expected, must_fail in build_cases(workspace, binary):
+            path = write_db(directory, name, database(workspace, binary, tokens))
             fixtures.append((name, path, expected, must_fail))
 
-        extra = command_entry(workspace, TU, good_tokens(TU) + ["@neg.rsp"])
-        path = write_db(directory, "duplicate-at-file", database(workspace, good_tokens(TU), extra))
+        extra = command_entry(workspace, TU, good_tokens(TU, workspace, binary) + ["@neg.rsp"])
+        path = write_db(
+            directory,
+            "duplicate-at-file",
+            database(workspace, binary, good_tokens(TU, workspace, binary), extra),
+        )
         fixtures.append((
             "duplicate-at-file",
             path,
@@ -400,8 +464,8 @@ def main():
             True,
         ))
 
-        clean = good_tokens(TU)
-        dirty = good_tokens(TU) + ["-fno-sanitize=address"]
+        clean = good_tokens(TU, workspace, binary)
+        dirty = clean + ["-fno-sanitize=address"]
         both = {
             "directory": workspace,
             "file": TU,
@@ -412,9 +476,17 @@ def main():
             directory,
             "command-dirtier-than-arguments",
             [
-                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                command_entry(
+                    workspace,
+                    "src/app/MainWindow.cpp",
+                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
+                ),
                 both,
-                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+                command_entry(
+                    workspace,
+                    "tests/tst_smoke.cpp",
+                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
+                ),
             ],
         )
         fixtures.append((
@@ -431,15 +503,23 @@ def main():
             "directory": workspace,
             "file": TU,
             "arguments": {"not": "a list"},
-            "command": shlex.join(good_tokens(TU)),
+            "command": shlex.join(good_tokens(TU, workspace, binary)),
         }
         path = write_db(
             directory,
             "arguments-do-not-parse",
             [
-                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                command_entry(
+                    workspace,
+                    "src/app/MainWindow.cpp",
+                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
+                ),
                 bad_arguments,
-                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+                command_entry(
+                    workspace,
+                    "tests/tst_smoke.cpp",
+                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
+                ),
             ],
         )
         fixtures.append((
@@ -454,9 +534,17 @@ def main():
             directory,
             "command-does-not-parse",
             [
-                command_entry(workspace, "src/app/MainWindow.cpp", good_tokens("src/app/MainWindow.cpp")),
+                command_entry(
+                    workspace,
+                    "src/app/MainWindow.cpp",
+                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
+                ),
                 bad_command,
-                command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+                command_entry(
+                    workspace,
+                    "tests/tst_smoke.cpp",
+                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
+                ),
             ],
         )
         fixtures.append((
@@ -466,8 +554,8 @@ def main():
             True,
         ))
 
-        unexpected = database(workspace, good_tokens(TU))
-        unexpected.append(command_entry(workspace, "src/extra.cpp", good_tokens("src/extra.cpp")))
+        unexpected = database(workspace, binary, good_tokens(TU, workspace, binary))
+        unexpected.append(command_entry(workspace, "src/extra.cpp", ["clang++-18", "-c", "src/extra.cpp"]))
         # src/extra.cpp must exist or clang -### on the good TUs is unaffected.
         # The unexpected TU is not scanned.
         path = write_db(directory, "unexpected-tu", unexpected)
@@ -484,8 +572,12 @@ def main():
         ))
 
         only_two = [
-            command_entry(workspace, TU, good_tokens(TU)),
-            command_entry(workspace, "tests/tst_smoke.cpp", good_tokens("tests/tst_smoke.cpp")),
+            command_entry(workspace, TU, good_tokens(TU, workspace, binary)),
+            command_entry(
+                workspace,
+                "tests/tst_smoke.cpp",
+                good_tokens("tests/tst_smoke.cpp", workspace, binary),
+            ),
         ]
         path = write_db(directory, "missing-tu", only_two)
         fixtures.append((
@@ -499,7 +591,7 @@ def main():
             True,
         ))
 
-        nobody = [command_entry(workspace, "build/other.cpp", good_tokens("build/other.cpp"))]
+        nobody = [command_entry(workspace, "build/other.cpp", ["clang++-18", "-c", "build/other.cpp"])]
         path = write_db(directory, "no-tu", nobody)
         fixtures.append((
             "no-tu",
@@ -513,15 +605,35 @@ def main():
             True,
         ))
 
-        gcc_tokens = gcc_install_tokens()
-        if gcc_tokens is not None:
-            path = write_db(directory, "gcc-install-dir", database(workspace, gcc_tokens))
-            fixtures.append((
-                "gcc-install-dir",
-                path,
-                framed([]),
-                False,
-            ))
+        gcc_case = gcc_install_case(workspace, binary)
+        if gcc_case is not None:
+            gcc_tokens, gcc_expected, gcc_fail = gcc_case
+            path = write_db(directory, "gcc-install-dir", database(workspace, binary, gcc_tokens))
+            fixtures.append(("gcc-install-dir", path, gcc_expected, gcc_fail))
+
+        link_dir = os.path.join(directory, "link-extra")
+        os.makedirs(link_dir, exist_ok=True)
+        with open(os.path.join(link_dir, "CMakeCache.txt"), "w", encoding="utf-8") as handle:
+            handle.write("# synthetic cmake cache for the link pin\n")
+        link_db = write_db(
+            link_dir,
+            "compile_commands",
+            database(workspace, link_dir, good_tokens(TU, workspace, link_dir)),
+        )
+        _write_link_tree(link_dir, QT, extra="-Wl,--as-needed")
+        fixtures.append((
+            "link-extra",
+            link_db,
+            [
+                "PASS src/app/MainWindow.cpp",
+                "PASS src/app/main.cpp",
+                "PASS tests/tst_smoke.cpp",
+                "PASS link cimplenote_window",
+                "FAIL link CimpleNote contains token -Wl,--as-needed",
+                "PASS link tst_smoke",
+            ],
+            True,
+        ))
 
         killed = 0
         mutants = []
@@ -533,7 +645,8 @@ def main():
             if must_fail:
                 killed += 1
                 mutants.append((name, path, expected))
-                print("MUTANT " + name + " | " + TU + " | " + actual[1 if actual and actual[0].startswith("PASS") else 0], flush=True)
+                shown = next((line for line in actual if line.startswith("FAIL")), actual[0] if actual else "")
+                print("MUTANT " + name + " | " + TU + " | " + shown, flush=True)
             else:
                 print("CONTROL " + name + " | " + " || ".join(actual), flush=True)
         mutant_total = sum(1 for item in fixtures if item[3])
@@ -577,6 +690,9 @@ def main():
             "PASS src/app/MainWindow.cpp",
             "PASS src/app/main.cpp",
             "PASS tests/tst_smoke.cpp",
+            "PASS link cimplenote_window",
+            "PASS link CimpleNote",
+            "PASS link tst_smoke",
         ]
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)

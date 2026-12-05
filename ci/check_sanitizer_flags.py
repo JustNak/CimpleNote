@@ -1,42 +1,42 @@
 #!/usr/bin/env python3
 """Per-translation-unit sanitizer flag check.
 
-The driver argv is parsed with option-value pairing. The argument after
-``-o``, ``-MT``, ``-MF``, ``-MQ``, ``-I``, ``-isystem``, ``-iquote``, ``-D``,
-or ``-x`` is not a flag, so ``-MT -Werror`` does not count as ``-Werror``.
+The sanitizer job's compile and link lines must equal the pinned lists
+below, token for token, in order. The driver argv is parsed with
+option-value pairing. The argument after ``-o``, ``-I``, ``-isystem``,
+``-iquote``, ``-D``, ``-MT``, ``-MF``, or ``-MQ`` is that option's value,
+so ``-MT -Werror`` does not count as the required ``-Werror``.
 
-A flag token must be on the allowlist:
+For each expected translation unit the checker removes only:
 
-- the compiler (argv[0], when it does not start with ``-`` or ``@``)
-- ``-c`` and ``-o``
-- ``-I``, ``-isystem``, ``-iquote``, and ``-D`` forms
-- ``-std=``
-- ``-g`` and ``-O``
-- ``-fPIC`` and ``-fPIE``
-- ``-fdiagnostics-color*``
-- ``-MD``, ``-MMD``, ``-MT``, ``-MF``, and ``-MQ``
-- the required flags, each sanitizer flag at most once
-- the translation unit's source file
-- ``--gcc-install-dir=``
+- the compiler path (basename ``clang++-18``)
+- the source file
+- ``-o`` and its object
+- the pinned ``-I``, ``-isystem``, ``-D``, and ``-std=`` entries for that
+  target
 
-``--gcc-install-dir=`` is the one extra spelling in the linux-sanitizers
-compile database. That database is Clang 18, Debug, Unix Makefiles, with
-``CXXFLAGS=--gcc-install-dir=...``. Every other token there was already on
-the list above (``-D``, ``-I``, ``-isystem``, ``-g``, ``-std=c++20``,
-``-fPIC``, ``-o``, ``-c``, and the required flags).
+``-MD``, ``-MT``, and ``-MF`` are not in the compile database the Unix
+Makefiles generator writes (CMake 3.31.6 on the sanitizer image, and CMake
+3.28 locally). If one of those tokens appears, it is not on the pinned list
+and it fails. The tokens that remain must equal
+``EFFECTIVE_COMPILE``. Any unknown, extra, missing, or reordered token fails
+and the message names it.
 
-Anything else fails closed and names that token and the translation unit.
-That includes ``--*``, ``-W*`` other than the required warnings, ``-Wp,*``,
-``-Wl,*``, ``-X*``, ``-mllvm``, ``-include``, ``--config*``, ``@*``, ``-w``,
-and any ``-fsanitize*`` or ``-fno-sanitize*`` that is not one of the required
-flags. There is no left-to-right recover model and no sanitizer-group
-expansion.
+``-I``, ``-D``, and ``-std=`` are pinned per target. Any other include or
+define fails. ``{source}`` is the workspace, ``{binary}`` is the directory
+that contains the compile database, and ``{qt}`` is the one prefix shared by
+the pinned ``-isystem`` suffixes.
 
-``-Wno-error=deprecated-declarations`` is rejected on purpose. It is a
-``-Wno-error*`` token, and every such token is rejected, in any position.
+The link lines are read from ``link.txt`` next to that compile database
+(the file exists once CMake has configured). Each line is pinned the same
+way, including ``-fsanitize=address,undefined`` on the two executables.
+CMake 3.31 (the sanitizer image's ``apt`` cmake) also writes
+``-Xlinker --dependency-file=CMakeFiles/<target>.dir/link.d`` on those two
+lines, and those tokens are part of the pin. ``{qt}`` on a link line is
+the prefix of ``libQt6Core.so.6.12.1``.
 
-When ``clang++-18`` is on ``PATH``, each translation unit's exact argv is
-run as ``clang++-18 -###`` and the cc1 line must contain all of:
+``clang++-18 -###`` is a second gate. It does not forgive a driver token
+the lists reject. The cc1 line must contain:
 
 - ``-mframe-pointer=all``
 - a ``-fsanitize=`` list that contains address and the full undefined set
@@ -56,6 +56,7 @@ The selftest sets both when it drops one check.
 """
 
 import argparse
+import difflib
 import json
 import os
 import shlex
@@ -69,28 +70,167 @@ EXPECTED = [
     "tests/tst_smoke.cpp",
 ]
 
-# Sanitizer spellings may appear once. A second copy is an extra flag.
-SANITIZE_ONCE = (
-    "-fsanitize=address,undefined",
-    "-fno-sanitize-recover=all",
-    "-fno-sanitize=vptr",
-)
+# g++ -print-file-name=libstdc++.so on the sanitizer image (Ubuntu 24.04, gcc 13).
+GCC_INSTALL_DIR = "/usr/lib/gcc/x86_64-linux-gnu/13"
+GCC_INSTALL = "--gcc-install-dir=" + GCC_INSTALL_DIR
 
-REPEATABLE = (
-    "-fno-omit-frame-pointer",
+# What remains after the compiler, the source, -o <obj>, and the pinned
+# -I/-isystem/-D/-std entries are removed. Same list for every expected TU.
+EFFECTIVE_COMPILE = [
+    GCC_INSTALL,
+    "-g",
     "-Wall",
     "-Wextra",
     "-Wpedantic",
     "-Wconversion",
     "-Wshadow",
     "-Werror",
-)
+    "-fsanitize=address,undefined",
+    "-fno-sanitize-recover=all",
+    "-fno-omit-frame-pointer",
+    "-fno-sanitize=vptr",
+    "-fPIC",
+    "-c",
+]
 
-REQUIRED = SANITIZE_ONCE + REPEATABLE
+STD = "-std=c++20"
 
-# cc1 -fsanitize= list from clang++-18 -### for the required driver flags
-# at -O0, with vptr removed. This is the set the cc1 line must contain.
-# It is not a driver-side group expander.
+# defines: a string, or (name, (root, relative path)) which is emitted as
+# -Dname="path" because that is the token CMake writes for Qt Test.
+# includes: (root, relative path) pairs, root is "source" or "binary".
+# isystem: suffixes of the Qt prefix, in the order CMake emits them.
+TU_SPEC = {
+    "src/app/MainWindow.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+        ],
+    },
+    "src/app/main.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/CimpleNote_autogen/include"),
+            ("binary", "src/app"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtCore",
+            "include",
+            "mkspecs/linux-g++",
+            "include/QtWidgets",
+            "include/QtGui",
+        ],
+    },
+    "tests/tst_smoke.cpp": {
+        "defines": [
+            "QT_CORE_LIB",
+            "QT_GUI_LIB",
+            ("QT_TESTCASE_BUILDDIR", ("binary", "tests")),
+            ("QT_TESTCASE_SOURCEDIR", ("source", "tests")),
+            "QT_TESTLIB_LIB",
+            "QT_WIDGETS_LIB",
+        ],
+        "includes": [
+            ("binary", "tests/tst_smoke_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtCore",
+            "include",
+            "mkspecs/linux-g++",
+            "include/QtWidgets",
+            "include/QtGui",
+            "include/QtTest",
+        ],
+    },
+}
+
+# Link lines from link.txt, without the compiler path. {qt} is the prefix
+# that contains lib/libQt6Core.so.6.12.1.
+QT_CORE_LIB = "/lib/libQt6Core.so.6.12.1"
+
+
+def _qlib(qt):
+    return qt + "/lib"
+
+
+def link_body(name, qt):
+    """Pinned tokens after the compiler path is removed."""
+    qlib = _qlib(qt)
+    if name == "CimpleNote":
+        objects = [
+            "CMakeFiles/CimpleNote.dir/CimpleNote_autogen/mocs_compilation.cpp.o",
+            "CMakeFiles/CimpleNote.dir/main.cpp.o",
+        ]
+        libs = [
+            "libcimplenote_window.a",
+            qlib + "/libQt6Widgets.so.6.12.1",
+            qlib + "/libQt6Gui.so.6.12.1",
+            "/usr/lib/x86_64-linux-gnu/libGLX.so",
+            "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+            qlib + "/libQt6Core.so.6.12.1",
+        ]
+        output = "CimpleNote"
+    elif name == "tst_smoke":
+        objects = [
+            "CMakeFiles/tst_smoke.dir/tst_smoke_autogen/mocs_compilation.cpp.o",
+            "CMakeFiles/tst_smoke.dir/tst_smoke.cpp.o",
+        ]
+        libs = [
+            "../src/app/libcimplenote_window.a",
+            qlib + "/libQt6Test.so.6.12.1",
+            qlib + "/libQt6Widgets.so.6.12.1",
+            qlib + "/libQt6Gui.so.6.12.1",
+            "/usr/lib/x86_64-linux-gnu/libGLX.so",
+            "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+            qlib + "/libQt6Core.so.6.12.1",
+        ]
+        output = "tst_smoke"
+    else:
+        raise KeyError(name)
+    return [
+        GCC_INSTALL,
+        "-g",
+        "-fsanitize=address,undefined",
+        # CMake 3.31 writes a link dependency file. CMake 3.28 does not.
+        "-Xlinker",
+        "--dependency-file=CMakeFiles/" + name + ".dir/link.d",
+        *objects,
+        "-o",
+        output,
+        "-Wl,-rpath," + qlib,
+        *libs,
+        "-Wl,-rpath-link," + qlib,
+    ]
+
+
+# ar/ranlib lines for the static library. The tool path's basename is
+# checked separately; these are the tokens that follow it.
+ARCHIVE_BODIES = [
+    [
+        "qc",
+        "libcimplenote_window.a",
+        "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
+    ],
+    ["libcimplenote_window.a"],
+]
+ARCHIVE_TOOLS = ["ar", "ranlib"]
+
+LINK_FILES = [
+    ("cimplenote_window", "src/app/CMakeFiles/cimplenote_window.dir/link.txt"),
+    ("CimpleNote", "src/app/CMakeFiles/CimpleNote.dir/link.txt"),
+    ("tst_smoke", "tests/CMakeFiles/tst_smoke.dir/link.txt"),
+]
+
 CC1_SANITIZE = (
     "address",
     "alignment",
@@ -122,33 +262,13 @@ CC1_WARNINGS = (
     "-Werror",
 )
 
-# These options take the next argv element as a value. The value is not a flag.
-TAKES_VALUE = {
-    "-o",
-    "-I",
-    "-isystem",
-    "-iquote",
-    "-D",
-    "-x",
-    "-MT",
-    "-MF",
-    "-MQ",
-    "-include",
-    "-imacros",
-    "-mllvm",
-    "-Xclang",
-    "-Xassembler",
-    "-Xlinker",
-    "-Xpreprocessor",
-    "--config",
-}
-
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".C")
 
 CHECK_NAMES = (
-    "allow",
+    "compile-effective",
+    "compile-cmake",
     "pair",
-    "required",
+    "link",
     "parse",
     "cc1-run",
     "cc1-frame",
@@ -161,6 +281,20 @@ CHECK_NAMES = (
     "cc1-mllvm",
     "cc1-include",
 )
+
+BOOK_VALUE = {"-I", "-isystem", "-iquote", "-D", "-MT", "-MF", "-MQ"}
+BOOK_BARE = {"-MD", "-MMD"}
+# Values of these driver options are not flags. The option itself is not
+# on the pinned lists, so the option token fails closed.
+SKIP_VALUE = {
+    "-include",
+    "-imacros",
+    "-mllvm",
+    "-Xclang",
+    "-Xassembler",
+    "-Xlinker",
+    "-Xpreprocessor",
+}
 
 
 def disabled_checks():
@@ -183,32 +317,64 @@ def clang_binary():
     return shutil.which("clang++-18") or ""
 
 
-def allowed_flag(token, sanitize_seen):
-    if token in ("-c", "-MD", "-MMD", "-fPIC", "-fPIE", "-g", "-g0", "-g1", "-g2", "-g3"):
-        return True
-    if token in ("-o", "-I", "-isystem", "-iquote", "-D", "-x", "-MT", "-MF", "-MQ"):
-        return True
-    if token in REPEATABLE:
-        return True
-    if token in SANITIZE_ONCE:
-        sanitize_seen[token] = sanitize_seen.get(token, 0) + 1
-        return sanitize_seen[token] == 1
-    if token.startswith("--gcc-install-dir="):
-        return True
-    if token.startswith("-std="):
-        return True
-    if token.startswith("-fdiagnostics-color"):
-        return True
-    if len(token) >= 2 and token[1] == "O":
-        return True
-    if token.startswith("-isystem") or token.startswith("-iquote"):
-        return True
-    # -include starts with -I. It is not an include path.
-    if token.startswith("-I") and not token.startswith("-include") and not token.startswith("-imacros"):
-        return True
-    if token.startswith("-D"):
-        return True
-    return False
+def _root_path(root, relative, source, binary):
+    base = source if root == "source" else binary
+    return os.path.normpath(os.path.join(base, relative))
+
+
+def bookkeeping_tokens(relative, source, binary, qt):
+    """Pinned -D, -I, -isystem, and -std tokens, in the order CMake emits them."""
+    spec = TU_SPEC[relative]
+    tokens = []
+    for item in spec["defines"]:
+        if isinstance(item, str):
+            tokens.append("-D" + item)
+            continue
+        name, (root, rel) = item
+        path = _root_path(root, rel, source, binary)
+        tokens.append('-D' + name + '="' + path + '"')
+    for root, rel in spec["includes"]:
+        # CMake joins -I with its path. -isystem stays two argv tokens.
+        tokens.append("-I" + _root_path(root, rel, source, binary))
+    for suffix in spec["isystem"]:
+        tokens.append("-isystem")
+        tokens.append(os.path.normpath(os.path.join(qt, suffix)))
+    tokens.append(STD)
+    return tokens
+
+
+def compile_argv(relative, source, binary, qt, compiler="clang++-18"):
+    """One translation unit's argv in the order CMake writes it."""
+    spec = TU_SPEC[relative]
+    defines = []
+    includes = []
+    isystem = []
+    for item in spec["defines"]:
+        if isinstance(item, str):
+            defines.append("-D" + item)
+        else:
+            name, (root, rel) = item
+            path = _root_path(root, rel, source, binary)
+            defines.append('-D' + name + '="' + path + '"')
+    for root, rel in spec["includes"]:
+        includes.append("-I" + _root_path(root, rel, source, binary))
+    for suffix in spec["isystem"]:
+        isystem.extend(["-isystem", os.path.normpath(os.path.join(qt, suffix))])
+    flags = [token for token in EFFECTIVE_COMPILE if token != "-c"]
+    # -std sits between -g and -Wall on the real command line.
+    std_at = flags.index("-Wall")
+    flags = flags[:std_at] + [STD] + flags[std_at:]
+    return [
+        compiler,
+        *defines,
+        *includes,
+        *isystem,
+        *flags,
+        "-o",
+        relative + ".o",
+        "-c",
+        relative,
+    ]
 
 
 def is_source(token, relative, absolute):
@@ -220,56 +386,200 @@ def is_source(token, relative, absolute):
     return False
 
 
-def iter_driver(argv, pair):
-    """Yield (token, kind) where kind is compiler, flag, or positional.
+def _normalize_define(token):
+    for name in ("QT_TESTCASE_BUILDDIR", "QT_TESTCASE_SOURCEDIR"):
+        prefix = "-D" + name + "="
+        if not token.startswith(prefix):
+            continue
+        raw = token[len(prefix):]
+        quoted = len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'
+        path = raw[1:-1] if quoted else raw
+        path = os.path.normpath(path)
+        if quoted:
+            return prefix + '"' + path + '"'
+        return prefix + path
+    return token
 
-    When pairing is on, the value after an option in TAKES_VALUE is omitted.
+
+def normalize_book(tokens):
+    """Join nothing. Normalize -I/-isystem values and quoted Qt Test defines."""
+    out = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in ("-isystem", "-iquote") and index + 1 < len(tokens):
+            out.append(token)
+            out.append(os.path.normpath(tokens[index + 1]))
+            index += 2
+            continue
+        if token == "-I" and index + 1 < len(tokens):
+            out.append("-I" + os.path.normpath(tokens[index + 1]))
+            index += 2
+            continue
+        if (
+            token.startswith("-I")
+            and not token.startswith("-include")
+            and not token.startswith("-imacros")
+        ):
+            out.append("-I" + os.path.normpath(token[2:]))
+            index += 1
+            continue
+        if token.startswith("-D"):
+            out.append(_normalize_define(token))
+            index += 1
+            continue
+        out.append(token)
+        index += 1
+    return out
+
+
+def classify(argv, relative, absolute, pair):
+    """Return (bookkeeping tokens, remainder tokens, notes).
+
+    Notes are complete FAIL lines for a bad compiler or a missing source.
     """
+    notes = []
     if not argv:
-        return
-    yield argv[0], "compiler"
+        return [], [], ["FAIL " + relative + " missing source file"]
+    if os.path.basename(argv[0]) != "clang++-18":
+        notes.append("FAIL " + relative + " contains token " + argv[0])
+    book = []
+    rest = []
+    saw_source = False
     index = 1
     while index < len(argv):
         token = argv[index]
-        if pair and token in TAKES_VALUE:
-            yield token, "flag"
+        if is_source(token, relative, absolute):
+            saw_source = True
+            index += 1
+            continue
+        if token == "-o":
+            index += 2 if pair and index + 1 < len(argv) else 1
+            continue
+        if token in BOOK_VALUE:
+            book.append(token)
+            if pair and index + 1 < len(argv):
+                book.append(argv[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if token in BOOK_BARE or token.startswith("-std="):
+            book.append(token)
+            index += 1
+            continue
+        if (
+            token.startswith("-I")
+            and not token.startswith("-include")
+            and not token.startswith("-imacros")
+        ):
+            book.append(token)
+            index += 1
+            continue
+        if token.startswith("-D") or token.startswith("-isystem") or token.startswith("-iquote"):
+            book.append(token)
+            index += 1
+            continue
+        if pair and (token in SKIP_VALUE or token == "--config"):
+            rest.append(token)
             index += 2 if index + 1 < len(argv) else 1
             continue
-        if token.startswith("-") or token.startswith("@") or token.startswith("--"):
-            yield token, "flag"
-        else:
-            yield token, "positional"
+        rest.append(token)
         index += 1
+    if not saw_source:
+        notes.append("FAIL " + relative + " missing source file")
+    return book, rest, notes
 
 
-def driver_failures(argv, relative, absolute):
+def token_diff(actual, expected):
+    """Yield (kind, token) for a token-for-token difference.
+
+    kind is ``contains``, ``missing``, or ``reordered``. A token that moves
+    and stays on the line is reordered. A token only on the actual line is
+    an extra. A token only on the expected line is missing.
+    """
+    matcher = difflib.SequenceMatcher(a=expected, b=actual, autojunk=False)
+    events = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag in ("replace", "insert"):
+            for token in actual[j1:j2]:
+                events.append(("ins", token))
+        if tag in ("replace", "delete"):
+            for token in expected[i1:i2]:
+                events.append(("del", token))
+    deleted = {}
+    for kind, token in events:
+        if kind == "del":
+            deleted[token] = deleted.get(token, 0) + 1
+    used = {}
+    emitted = []
+    for kind, token in events:
+        if kind != "ins":
+            continue
+        left = deleted.get(token, 0) - used.get(token, 0)
+        if left > 0:
+            used[token] = used.get(token, 0) + 1
+            emitted.append(("reordered", token))
+        else:
+            emitted.append(("contains", token))
+    for kind, token in events:
+        if kind != "del":
+            continue
+        if used.get(token, 0):
+            used[token] -= 1
+            continue
+        emitted.append(("missing", token))
+    return emitted
+
+
+def format_diff(actual, expected, prefix):
     lines = []
-    present = set()
-    sanitize_seen = {}
+    for kind, token in token_diff(actual, expected):
+        if kind == "contains":
+            lines.append(prefix + "contains token " + token)
+        elif kind == "reordered":
+            lines.append(prefix + "reordered token " + token)
+        else:
+            lines.append(prefix + "missing " + token)
+    return lines
+
+
+def qt_prefix_from_book(tokens):
+    """The Qt prefix implied by an -isystem path that ends in include/QtCore."""
+    needle = "/include/QtCore"
+    found = None
+    index = 0
+    while index < len(tokens):
+        if tokens[index] == "-isystem" and index + 1 < len(tokens):
+            value = tokens[index + 1]
+            if value.endswith(needle):
+                prefix = value[: -len(needle)]
+                if found is None:
+                    found = prefix
+                elif found != prefix:
+                    return None
+            index += 2
+            continue
+        index += 1
+    return found
+
+
+def driver_failures(argv, relative, absolute, source, binary):
+    lines = []
     pair = check_on("pair")
-    allow = check_on("allow")
-    for token, kind in iter_driver(argv, pair):
-        if kind == "compiler":
-            if allow and (token.startswith("-") or token.startswith("@") or token == ""):
-                lines.append("FAIL " + relative + " contains token " + token)
-            continue
-        if kind == "positional":
-            if is_source(token, relative, absolute):
-                present.add("source")
-                continue
-            if allow:
-                lines.append("FAIL " + relative + " contains token " + token)
-            continue
-        if token in REQUIRED:
-            present.add(token)
-        if allow and not allowed_flag(token, sanitize_seen):
-            lines.append("FAIL " + relative + " contains token " + token)
-    if allow and "source" not in present:
-        lines.append("FAIL " + relative + " missing source file")
-    if check_on("required"):
-        missing = [flag for flag in REQUIRED if flag not in present]
-        if missing:
-            lines.append("FAIL " + relative + " missing " + ", ".join(missing))
+    book, rest, notes = classify(argv, relative, absolute, pair)
+    lines.extend(notes)
+    book = normalize_book(book)
+    if check_on("compile-cmake"):
+        qt = qt_prefix_from_book(book)
+        if qt is None:
+            qt = "__qt_prefix_missing__"
+        expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
+        lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
+    if check_on("compile-effective"):
+        lines.extend(format_diff(rest, EFFECTIVE_COMPILE, "FAIL " + relative + " "))
     return lines
 
 
@@ -343,10 +653,6 @@ def extract_cc1(text):
 
 
 def run_cc1(argv, directory):
-    """Return (failure lines without the TU prefix's body, cc1 tokens).
-
-    failure entries are complete 'FAIL ...' lines when clang cannot be read.
-    """
     if not check_on("cc1-run"):
         return [], None
     clang = clang_binary()
@@ -371,12 +677,7 @@ def run_cc1(argv, directory):
 
 
 def mismatch_lines(arguments, command, relative):
-    """Report the first token that differs when both sides exist.
-
-    Both sides are still scanned. This names a difference the allowlist
-    would otherwise miss, such as an extra allowed token on one side only.
-    """
-    if not check_on("allow"):
+    if not check_on("compile-effective"):
         return []
     limit = min(len(arguments), len(command))
     for index in range(limit):
@@ -413,7 +714,7 @@ def parse_side(entry):
     return arguments, command, errors
 
 
-def entry_failures(entry, relative, absolute):
+def entry_failures(entry, relative, absolute, source, binary):
     lines = []
     arguments, command, errors = parse_side(entry)
     if not check_on("parse"):
@@ -427,7 +728,6 @@ def entry_failures(entry, relative, absolute):
     if errors:
         return lines
 
-    lists = []
     if arguments is not None and command is not None:
         if arguments != command:
             for line in mismatch_lines(arguments, command, relative):
@@ -443,7 +743,7 @@ def entry_failures(entry, relative, absolute):
     if not isinstance(directory, str) or directory == "":
         directory = os.getcwd()
     for tokens in lists:
-        for line in driver_failures(tokens, relative, absolute):
+        for line in driver_failures(tokens, relative, absolute, source, binary):
             if line not in lines:
                 lines.append(line)
         cc1_notes, cc1_tokens = run_cc1(tokens, directory)
@@ -464,6 +764,88 @@ def entry_failures(entry, relative, absolute):
                 if line not in lines:
                     lines.append(line)
     return lines
+
+
+def qt_prefix_from_link(tokens):
+    for token in tokens:
+        if token.endswith(QT_CORE_LIB):
+            return token[: -len(QT_CORE_LIB)]
+    return None
+
+
+def _link_command_tokens(text):
+    lines = []
+    for raw in text.splitlines():
+        if raw.strip() == "":
+            continue
+        try:
+            lines.append(shlex.split(raw))
+        except ValueError:
+            lines.append(None)
+    return lines
+
+
+def archive_failures(commands):
+    prefix = "FAIL link cimplenote_window "
+    lines = []
+    if len(commands) != len(ARCHIVE_BODIES):
+        lines.append(prefix + "missing link command")
+    for index, expected_body in enumerate(ARCHIVE_BODIES):
+        if index >= len(commands) or commands[index] is None:
+            lines.append(prefix + "missing " + ARCHIVE_TOOLS[index])
+            continue
+        actual = commands[index]
+        tool = os.path.basename(actual[0]) if actual else ""
+        if tool != ARCHIVE_TOOLS[index]:
+            shown = actual[0] if actual else ""
+            lines.append(prefix + "contains token " + shown)
+            continue
+        lines.extend(format_diff(actual[1:], expected_body, prefix))
+    return lines
+
+
+def executable_link_failures(name, command):
+    prefix = "FAIL link " + name + " "
+    if command is None:
+        return [prefix + "missing link command"]
+    tokens = list(command)
+    if not tokens or os.path.basename(tokens[0]) != "clang++-18":
+        shown = tokens[0] if tokens else ""
+        return [prefix + "contains token " + shown]
+    body = tokens[1:]
+    qt = qt_prefix_from_link(body)
+    if qt is None:
+        qt = "__qt_prefix_missing__"
+    if not check_on("link"):
+        return []
+    return format_diff(body, link_body(name, qt), prefix)
+
+
+def link_report(binary):
+    """Return (name, failure lines) for each pinned link.txt.
+
+    An empty failure list means that link matched. The link check is skipped
+    entirely when the mutation selftest drops it, and this returns no rows.
+    """
+    if not check_on("link"):
+        return []
+    rows = []
+    for name, relative in LINK_FILES:
+        path = os.path.join(binary, relative)
+        prefix = "FAIL link " + name + " "
+        if not os.path.isfile(path):
+            rows.append((name, [prefix + "missing link.txt"]))
+            continue
+        with open(path, encoding="utf-8") as handle:
+            commands = _link_command_tokens(handle.read())
+        if name == "cimplenote_window":
+            rows.append((name, archive_failures(commands)))
+            continue
+        if len(commands) != 1:
+            rows.append((name, [prefix + "missing link command"]))
+            continue
+        rows.append((name, executable_link_failures(name, commands[0])))
+    return rows
 
 
 def relative_path(entry, workspace):
@@ -487,6 +869,7 @@ def is_project_translation_unit(relative):
 
 def check(db_path, workspace):
     workspace = os.path.abspath(workspace)
+    binary = os.path.dirname(os.path.abspath(db_path))
     if not os.path.isfile(db_path):
         print("FAIL missing compile database " + db_path, flush=True)
         return 1
@@ -538,7 +921,7 @@ def check(db_path, workspace):
         absolute = absolutes.get(path, os.path.join(workspace, path))
         lines = []
         for entry in entries:
-            for line in entry_failures(entry, path, absolute):
+            for line in entry_failures(entry, path, absolute, workspace, binary):
                 if line not in lines:
                     lines.append(line)
         if lines:
@@ -547,6 +930,15 @@ def check(db_path, workspace):
             failed = True
         else:
             print("PASS " + path, flush=True)
+
+    if os.path.isfile(os.path.join(binary, "CMakeCache.txt")):
+        for name, link_lines in link_report(binary):
+            if link_lines:
+                for line in link_lines:
+                    print(line, flush=True)
+                failed = True
+            else:
+                print("PASS link " + name, flush=True)
     return 1 if failed else 0
 
 
