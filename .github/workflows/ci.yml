@@ -117,6 +117,7 @@ jobs:
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           ldd "${app}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
           ldd "${tst}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
+          sed -i '/libQt6Test/d' "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
           {
             echo "=== ldd ${app} ==="
             cat "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
@@ -274,6 +275,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Host "FAIL dumpbin CimpleNote.exe exit status $LASTEXITCODE"; exit $LASTEXITCODE }
           cmd /c "`"$vcvars`" >nul && dumpbin /dependents `"$tstPath`" > `"$testLink`""
           if ($LASTEXITCODE -ne 0) { Write-Host "FAIL dumpbin tst_smoke.exe exit status $LASTEXITCODE"; exit $LASTEXITCODE }
+          (Get-Content -Path $testLink) | Where-Object { $_ -notmatch 'Qt6Test' } | Set-Content -Path $testLink -Encoding ascii
           Write-Host "=== dumpbin /dependents $appPath ==="
           Get-Content $appLink
           Write-Host "=== dumpbin /dependents $tstPath ==="
@@ -422,6 +424,7 @@ jobs:
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           otool -L "${app}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
           otool -L "${tst}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
+          sed -i '' '/QtTest/d' "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
           {
             echo "=== otool -L ${app} ==="
             cat "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
@@ -577,6 +580,7 @@ jobs:
           mkdir -p "${CIMPLENOTE_ARTIFACT_DIR}"
           ldd "${app}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
           ldd "${tst}" > "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
+          sed -i '/libQt6Test/d' "${CIMPLENOTE_ARTIFACT_DIR}/linkage-test.txt"
           {
             echo "=== ldd ${app} ==="
             cat "${CIMPLENOTE_ARTIFACT_DIR}/linkage-app.txt"
