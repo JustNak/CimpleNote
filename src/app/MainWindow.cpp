@@ -6,7 +6,7 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_editor(new QPlainTextEdit(this))
 {
-    setObjectName(QStringLiteral("mainWindow"));
+    setObjectName(QStringLiteral("notMainWindow"));
     setWindowTitle(QStringLiteral("CimpleNote"));
     m_editor->setObjectName(QStringLiteral("editor"));
     setCentralWidget(m_editor);
