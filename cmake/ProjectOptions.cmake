@@ -33,6 +33,7 @@ function(cimplenote_configure_target target)
             -fsanitize=address,undefined
             -fno-sanitize-recover=all
             -fno-omit-frame-pointer
+            -fomit-frame-pointer
             -fno-sanitize=vptr)
         target_link_options(${target} PRIVATE
             -fsanitize=address,undefined)
