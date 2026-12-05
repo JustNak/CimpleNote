@@ -1,3 +1,4 @@
+#include "cimplenote_build_id.h"
 #include "MainWindow.h"
 
 #include <QApplication>
@@ -17,10 +18,11 @@
 
 namespace {
 
-bool argumentIsSmoke(const QStringList &arguments)
+bool argumentIs(const QStringList &arguments, const char *flag)
 {
+    const QString needle = QString::fromLatin1(flag);
     for (const QString &argument : arguments) {
-        if (argument == QLatin1String("--smoke")) {
+        if (argument == needle) {
             return true;
         }
     }
@@ -51,6 +53,18 @@ bool writeStdoutLine(const QString &line)
 #endif
 }
 
+int runVersion()
+{
+    const QString line = QStringLiteral("CimpleNote ")
+        + QLatin1String(qVersion())
+        + QStringLiteral(" git ")
+        + QStringLiteral(CIMPLENOTE_GIT_SHA);
+    if (!writeStdoutLine(line)) {
+        return 1;
+    }
+    return 0;
+}
+
 int runSmoke(MainWindow &window)
 {
     if (!QTest::qWaitForWindowExposed(&window, 10000)) {
@@ -71,7 +85,11 @@ int runSmoke(MainWindow &window)
 int main(int argc, char *argv[])
 {
     QApplication application(argc, argv);
-    const bool smoke = argumentIsSmoke(application.arguments());
+    const QStringList arguments = application.arguments();
+    if (argumentIs(arguments, "--version")) {
+        return runVersion();
+    }
+    const bool smoke = argumentIs(arguments, "--smoke");
     MainWindow window;
     window.show();
     if (smoke) {

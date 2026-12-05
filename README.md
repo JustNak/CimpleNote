@@ -36,6 +36,24 @@ ctest --preset linux-debug
 
 The `linux-debug` test preset sets `QT_QPA_PLATFORM=offscreen`.
 
+## Command line
+
+`CimpleNote --version` prints one line and exits 0:
+
+```text
+CimpleNote 6.12.1 git <40-character git SHA>
+```
+
+The version is the runtime Qt version (`qVersion()`, 6.12.x). The git SHA is `git rev-parse HEAD` at configure time. It is the SHA baked into `cimplenote_build_id.h`.
+
+`CimpleNote --smoke` shows the window, waits until it is exposed, prints exactly
+
+```text
+CimpleNote smoke: shown title=CimpleNote
+```
+
+and exits 0. If the window is not shown, it exits non-zero. `--version` is handled before the window is created. `--smoke` is the path that shows it.
+
 macOS (Apple Clang, Release):
 
 ```sh
@@ -59,9 +77,12 @@ ctest --preset windows-release
 build\windows-release\Release\CimpleNote.exe
 ```
 
-Sanitizers on Linux (Clang 18, plus the compiler-rt package that provides
-the sanitizer runtime). The test preset sets `QT_QPA_PLATFORM=offscreen`
-and `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`. If Clang picks a GCC
+Sanitizers on Linux (Clang 18). `clang-18` depends on
+`libclang-common-18-dev` (builtin headers). The sanitizer static runtimes
+`libclang_rt.asan-x86_64.a` and `libclang_rt.ubsan-x86_64.a` are in
+`libclang-rt-18-dev`. Linking `-fsanitize=address,undefined` fails without
+that package. The test preset sets `QT_QPA_PLATFORM=offscreen` and
+`ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`. If Clang picks a GCC
 install that has no libstdc++, pass
 `--gcc-install-dir` from `g++ -print-file-name=libstdc++.so`.
 
