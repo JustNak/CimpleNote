@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QString>
 
+class Document;
 class QPlainTextEdit;
 
 class MainWindow : public QMainWindow
@@ -11,16 +12,22 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
 
+    bool loadFromPath(const QString &path, QString *error = nullptr);
+    bool saveToPath(const QString &path, QString *error = nullptr);
+    QString sizeModeNotice() const;
+    int undoLimit() const;
+    bool highlightingEnabled() const;
+    QString documentPath() const;
+
 private:
     void openFile();
     void saveFile();
     void saveFileAs();
-    bool saveToPath(const QString &path);
-    QByteArray encodeEditorBytes() const;
+    void applyEditorPolicy();
+    QByteArray editorBytes() const;
 
     QPlainTextEdit *m_editor;
-    QString m_path;
-    bool m_crlf = false;
+    Document *m_document;
 };
 
 #endif

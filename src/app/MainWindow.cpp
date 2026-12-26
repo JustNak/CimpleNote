@@ -1,86 +1,21 @@
 #include "MainWindow.h"
 
+#include "../core/Document.h"
 #include "../storage/FileLoader.h"
+#include "../storage/SafeWrite.h"
 
 #include <QAction>
-#include <QFile>
 #include <QFileDialog>
 #include <QKeySequence>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QSaveFile>
-#include <QStringDecoder>
-
-#include <limits>
-
-namespace {
-
-bool fileIsCrlf(const QByteArray &bytes)
-{
-    bool sawLf = false;
-    bool sawCrlf = false;
-    bool sawLoneCr = false;
-    bool prevCr = false;
-    for (qsizetype i = 0; i < bytes.size(); ++i) {
-        const char ch = bytes.at(i);
-        if (ch == '\n') {
-            if (prevCr) {
-                sawCrlf = true;
-                prevCr = false;
-            } else {
-                sawLf = true;
-            }
-            continue;
-        }
-        if (prevCr) {
-            sawLoneCr = true;
-            prevCr = false;
-        }
-        if (ch == '\r') {
-            prevCr = true;
-        }
-    }
-    if (prevCr) {
-        sawLoneCr = true;
-    }
-    return sawCrlf && !sawLf && !sawLoneCr;
-}
-
-bool readAllChunked(const QString &path, QByteArray *out, QString *error)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        *error = file.errorString();
-        return false;
-    }
-    const qint64 size = file.size();
-    if (size < 0 || size > static_cast<qint64>(std::numeric_limits<qsizetype>::max())) {
-        *error = QStringLiteral("file is too large to load");
-        return false;
-    }
-    out->resize(static_cast<qsizetype>(size));
-    qsizetype offset = 0;
-    while (offset < out->size()) {
-        qsizetype remaining = out->size() - offset;
-        if (remaining > FileLoader::chunkBytes()) {
-            remaining = FileLoader::chunkBytes();
-        }
-        const qint64 got = file.read(out->data() + offset, remaining);
-        if (got <= 0) {
-            *error = file.errorString();
-            out->clear();
-            return false;
-        }
-        offset += static_cast<qsizetype>(got);
-    }
-    return true;
-}
-
-} // namespace
+#include <QSignalBlocker>
+#include <QTextDocument>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_editor(new QPlainTextEdit(this))
+    , m_document(new Document(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("CimpleNote"));
@@ -110,40 +45,85 @@ MainWindow::MainWindow(QWidget *parent)
     connect(saveAsAction, &QAction::triggered, this, [this]() { saveFileAs(); });
 }
 
+bool MainWindow::loadFromPath(const QString &path, QString *error)
+{
+    FileLoader::Load loaded;
+    QString localError;
+    QString *outError = error != nullptr ? error : &localError;
+    if (!FileLoader::load(path, &loaded, outError)) {
+        return false;
+    }
+    m_document->setUtf8(loaded.utf8, loaded.lineEnding);
+    m_document->setPath(path);
+    m_document->setDirty(false);
+    applyEditorPolicy();
+    const QSignalBlocker blocker(m_editor);
+    m_editor->setPlainText(m_document->text());
+    m_editor->document()->setModified(false);
+    applyEditorPolicy();
+    return true;
+}
+
+bool MainWindow::saveToPath(const QString &path, QString *error)
+{
+    QString localError;
+    QString *outError = error != nullptr ? error : &localError;
+    const QByteArray bytes = editorBytes();
+    if (!SafeWrite::write(path, bytes, outError)) {
+        return false;
+    }
+    FileLoader::LineEnding ending = m_document->lineEnding();
+    FileLoader::analyze(bytes, &ending, nullptr);
+    m_document->setUtf8(bytes, ending);
+    m_document->setPath(path);
+    m_document->setDirty(false);
+    m_editor->document()->setModified(false);
+    applyEditorPolicy();
+    return true;
+}
+
+QString MainWindow::sizeModeNotice() const
+{
+    return m_document->sizeModeNotice();
+}
+
+int MainWindow::undoLimit() const
+{
+    return m_document->undoLimit();
+}
+
+bool MainWindow::highlightingEnabled() const
+{
+    return m_document->highlightingEnabled();
+}
+
+QString MainWindow::documentPath() const
+{
+    return m_document->path();
+}
+
 void MainWindow::openFile()
 {
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Open"));
     if (path.isEmpty()) {
         return;
     }
-
-    QByteArray bytes;
     QString error;
-    if (!readAllChunked(path, &bytes, &error)) {
+    if (!loadFromPath(path, &error)) {
         QMessageBox::warning(this, QStringLiteral("CimpleNote"), error);
-        return;
     }
-
-    QStringDecoder decoder(QStringDecoder::Utf8);
-    const QString text = decoder(bytes);
-    if (decoder.hasError()) {
-        QMessageBox::warning(this, QStringLiteral("CimpleNote"), QStringLiteral("invalid UTF-8"));
-        return;
-    }
-
-    m_path = path;
-    m_crlf = fileIsCrlf(bytes);
-    m_editor->setPlainText(text);
-    m_editor->document()->setModified(false);
 }
 
 void MainWindow::saveFile()
 {
-    if (m_path.isEmpty()) {
+    if (m_document->path().isEmpty()) {
         saveFileAs();
         return;
     }
-    saveToPath(m_path);
+    QString error;
+    if (!saveToPath(m_document->path(), &error)) {
+        QMessageBox::warning(this, QStringLiteral("CimpleNote"), error);
+    }
 }
 
 void MainWindow::saveFileAs()
@@ -152,34 +132,32 @@ void MainWindow::saveFileAs()
     if (path.isEmpty()) {
         return;
     }
-    if (saveToPath(path)) {
-        m_path = path;
+    QString error;
+    if (!saveToPath(path, &error)) {
+        QMessageBox::warning(this, QStringLiteral("CimpleNote"), error);
     }
 }
 
-bool MainWindow::saveToPath(const QString &path)
+void MainWindow::applyEditorPolicy()
 {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(this, QStringLiteral("CimpleNote"), file.errorString());
-        return false;
+    QTextDocument *doc = m_editor->document();
+    doc->setMaximumBlockCount(0);
+    if (m_document->sizeMode() == Document::SizeMode::Fast) {
+        m_editor->setUndoRedoEnabled(false);
+        doc->setUndoRedoEnabled(false);
+        doc->clearUndoRedoStacks();
+        m_editor->setProperty("sizeModeNotice", m_document->sizeModeNotice());
+        m_editor->setStatusTip(m_document->sizeModeNotice());
+    } else {
+        m_editor->setUndoRedoEnabled(true);
+        doc->setUndoRedoEnabled(true);
+        m_editor->setProperty("sizeModeNotice", QString());
+        m_editor->setStatusTip(QString());
     }
-    const QByteArray bytes = encodeEditorBytes();
-    if (file.write(bytes) != static_cast<qint64>(bytes.size())) {
-        QMessageBox::warning(this, QStringLiteral("CimpleNote"), file.errorString());
-        return false;
-    }
-    if (!file.commit()) {
-        QMessageBox::warning(this, QStringLiteral("CimpleNote"), file.errorString());
-        return false;
-    }
-    m_editor->document()->setModified(false);
-    return true;
 }
 
-QByteArray MainWindow::encodeEditorBytes() const
+QByteArray MainWindow::editorBytes() const
 {
-    const FileLoader::LineEnding ending = m_crlf ? FileLoader::LineEnding::Crlf
-                                                 : FileLoader::LineEnding::Lf;
-    return FileLoader::encode(m_editor->toPlainText(), ending);
+    return FileLoader::encode(
+        m_editor->toPlainText(), m_document->lineEnding(), m_document->utf8());
 }

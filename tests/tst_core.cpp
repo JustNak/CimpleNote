@@ -4,11 +4,17 @@
 
 #include <QAction>
 #include <QByteArray>
+#include <QFile>
 #include <QKeySequence>
 #include <QPlainTextEdit>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 class CoreTest : public QObject
 {
@@ -21,6 +27,10 @@ private slots:
     void lineEndingRoundTrip();
     void fastModeNoticeAndLimits();
     void chromeFreeShortcuts();
+    void mainWindowRejectsTruncatedUtf8();
+    void mainWindowFastMode();
+    void mainWindowMixedLineEndingsSave();
+    void mainWindowSymlinkSaveLeavesTarget();
 };
 
 void CoreTest::sizeModeThresholds()
@@ -121,6 +131,107 @@ void CoreTest::chromeFreeShortcuts()
     QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
     QCOMPARE(editor->toPlainText(), QString());
+}
+
+namespace {
+
+bool writeFile(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    return file.write(bytes) == static_cast<qint64>(bytes.size());
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return file.readAll();
+}
+
+} // namespace
+
+void CoreTest::mainWindowRejectsTruncatedUtf8()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("trunc.txt"));
+    QVERIFY(writeFile(path, QByteArray::fromHex("e0")));
+    MainWindow window;
+    QString error;
+    QVERIFY(!window.loadFromPath(path, &error));
+    QVERIFY(error.contains(QStringLiteral("UTF-8")));
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    QCOMPARE(editor->toPlainText(), QString());
+}
+
+void CoreTest::mainWindowFastMode()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("fast.txt"));
+    QVERIFY(writeFile(path, QByteArray(static_cast<qsizetype>(Document::fastThresholdBytes()), 'x')));
+    MainWindow window;
+    QString error;
+    QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+    QCOMPARE(window.undoLimit(), 1);
+    QVERIFY(!window.highlightingEnabled());
+    QVERIFY(!window.sizeModeNotice().isEmpty());
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    QVERIFY(!editor->isUndoRedoEnabled());
+    QCOMPARE(editor->property("sizeModeNotice").toString(), window.sizeModeNotice());
+}
+
+void CoreTest::mainWindowMixedLineEndingsSave()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("mixed.txt"));
+    const QByteArray original = QByteArrayLiteral("unix\nwindows\r\n");
+    QVERIFY(writeFile(path, original));
+    MainWindow window;
+    QString error;
+    QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+    QVERIFY2(window.saveToPath(path, &error), qPrintable(error));
+    QCOMPARE(readFile(path), original);
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    editor->setPlainText(QStringLiteral("UNIX\nwindows\n"));
+    QVERIFY2(window.saveToPath(path, &error), qPrintable(error));
+    QCOMPARE(readFile(path), QByteArrayLiteral("UNIX\nwindows\r\n"));
+}
+
+void CoreTest::mainWindowSymlinkSaveLeavesTarget()
+{
+#ifdef Q_OS_WIN
+    QSKIP("POSIX symlink save is the QSaveFile follow-through case");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString target = dir.filePath(QStringLiteral("real.txt"));
+    const QString link = dir.filePath(QStringLiteral("link.txt"));
+    const QByteArray original = QByteArrayLiteral("KEEP-TARGET");
+    QVERIFY(writeFile(target, original));
+    QCOMPARE(::symlink(QFile::encodeName(target).constData(),
+                       QFile::encodeName(link).constData()),
+             0);
+    MainWindow window;
+    QString error;
+    QVERIFY2(window.loadFromPath(target, &error), qPrintable(error));
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    editor->setPlainText(QStringLiteral("NEW"));
+    QVERIFY2(window.saveToPath(link, &error), qPrintable(error));
+    QCOMPARE(readFile(target), original);
+    QCOMPARE(readFile(link), QByteArrayLiteral("NEW"));
+#endif
 }
 
 QTEST_MAIN(CoreTest)

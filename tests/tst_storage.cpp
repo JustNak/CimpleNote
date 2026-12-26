@@ -92,6 +92,10 @@ private slots:
     void emptyFile();
     void permissionPreserved();
     void readOnlyDirectoryLeavesOriginal();
+    void readOnlyTargetLeavesOriginal();
+    void fifoIsRejectedWithoutBlocking();
+    void symlinkTargetUntouched();
+    void mixedLineEndingsPreservedOnEncode();
     void crashDuringSaveLeavesOriginal();
     void loadScalingAndPerf();
 };
@@ -239,23 +243,105 @@ void StorageTest::readOnlyDirectoryLeavesOriginal()
     QCOMPARE(leftoverTemps(dir.path()), QStringList());
 #else
     const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
-    const HANDLE lock = CreateFileW(
-        wide.c_str(),
-        GENERIC_READ,
-        0,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
-    QVERIFY(lock != INVALID_HANDLE_VALUE);
+    QVERIFY(SetFileAttributesW(wide.c_str(), FILE_ATTRIBUTE_READONLY) != 0);
     QString error;
     const bool ok = SafeWrite::write(path, QByteArrayLiteral("replacement"), &error);
-    CloseHandle(lock);
+    QVERIFY(SetFileAttributesW(wide.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
     QVERIFY(!ok);
     QVERIFY(!error.isEmpty());
     QCOMPARE(sha256Of(readAll(path)), before);
     QCOMPARE(leftoverTemps(dir.path()), QStringList());
 #endif
+}
+
+void StorageTest::readOnlyTargetLeavesOriginal()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("readonly.txt"));
+    const QByteArray original = QByteArrayLiteral("byte-identical");
+    QVERIFY(writeRaw(path, original));
+    const QByteArray before = sha256Of(original);
+
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0) {
+        QSKIP("root can write through mode 0444 files");
+    }
+    QCOMPARE(::chmod(QFile::encodeName(path).constData(), static_cast<mode_t>(0444)), 0);
+    QString error;
+    const bool ok = SafeWrite::write(path, QByteArrayLiteral("replacement"), &error);
+    QCOMPARE(::chmod(QFile::encodeName(path).constData(), static_cast<mode_t>(0644)), 0);
+    QVERIFY(!ok);
+    QVERIFY(error.contains(QStringLiteral("not writable")));
+    QCOMPARE(sha256Of(readAll(path)), before);
+    QCOMPARE(leftoverTemps(dir.path()), QStringList());
+#else
+    const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+    QVERIFY(SetFileAttributesW(wide.c_str(), FILE_ATTRIBUTE_READONLY) != 0);
+    QString error;
+    const bool ok = SafeWrite::write(path, QByteArrayLiteral("replacement"), &error);
+    QVERIFY(SetFileAttributesW(wide.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
+    QVERIFY(!ok);
+    QVERIFY(error.contains(QStringLiteral("not writable")));
+    QCOMPARE(sha256Of(readAll(path)), before);
+    QCOMPARE(leftoverTemps(dir.path()), QStringList());
+#endif
+}
+
+void StorageTest::fifoIsRejectedWithoutBlocking()
+{
+#ifdef Q_OS_WIN
+    QSKIP("POSIX FIFO open(O_NONBLOCK) is the hang we guard against");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("pipe.fifo"));
+    QCOMPARE(::mkfifo(QFile::encodeName(path).constData(), static_cast<mode_t>(0600)), 0);
+    FileLoader::Load loaded;
+    loaded.utf8 = QByteArrayLiteral("sentinel");
+    loaded.lineEnding = FileLoader::LineEnding::Crlf;
+    QString error;
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(!FileLoader::load(path, &loaded, &error));
+    QVERIFY(timer.elapsed() < 2000);
+    QCOMPARE(error, QStringLiteral("path is not a regular file"));
+    QCOMPARE(loaded.utf8, QByteArrayLiteral("sentinel"));
+    QCOMPARE(loaded.lineEnding, FileLoader::LineEnding::Crlf);
+    QVERIFY(QFile::remove(path));
+#endif
+}
+
+void StorageTest::symlinkTargetUntouched()
+{
+#ifdef Q_OS_WIN
+    QSKIP("POSIX symlink replace leaves the referent untouched");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString target = dir.filePath(QStringLiteral("real.txt"));
+    const QString link = dir.filePath(QStringLiteral("link.txt"));
+    const QByteArray original = QByteArrayLiteral("KEEP-TARGET");
+    QVERIFY(writeRaw(target, original));
+    QCOMPARE(::symlink(QFile::encodeName(target).constData(),
+                       QFile::encodeName(link).constData()),
+             0);
+    QString error;
+    QVERIFY2(SafeWrite::write(link, QByteArrayLiteral("NEW"), &error), qPrintable(error));
+    QCOMPARE(readAll(target), original);
+    QCOMPARE(readAll(link), QByteArrayLiteral("NEW"));
+    QCOMPARE(leftoverTemps(dir.path()), QStringList());
+#endif
+}
+
+void StorageTest::mixedLineEndingsPreservedOnEncode()
+{
+    const QByteArray original = QByteArrayLiteral("unix\nwindows\r\n");
+    const QString text = QString::fromUtf8(original);
+    QCOMPARE(FileLoader::encode(text, FileLoader::LineEnding::Mixed, original), original);
+    const QString edited = QStringLiteral("UNIX\nwindows\n");
+    QCOMPARE(FileLoader::encode(edited, FileLoader::LineEnding::Mixed, original),
+             QByteArrayLiteral("UNIX\nwindows\r\n"));
 }
 
 void StorageTest::crashDuringSaveLeavesOriginal()

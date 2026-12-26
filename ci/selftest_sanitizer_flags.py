@@ -535,14 +535,35 @@ def main():
             {"app.txt": APP_PIN_BODY},
         )
 
-        tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
+        expected_dir = checker.default_expected_dir()
+        tus, pin_errors = checker.load_expected_translation_units(expected_dir)
         missing_app = [path for path in APP_TUS if path not in tus]
-        if pin_errors or missing_app:
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        missing_files = [
+            path
+            for path in tus
+            if not os.path.isfile(os.path.join(repo_root, path.replace("/", os.sep)))
+        ]
+        if pin_errors or missing_app or missing_files:
             failures.append(
-                "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
+                "default expected TU union\n  "
+                + repr(tus)
+                + " "
+                + repr(pin_errors)
+                + " missing_app="
+                + repr(missing_app)
+                + " missing_files="
+                + repr(missing_files)
             )
         else:
             print("CONTROL expected-tu-union | " + repr(tus), flush=True)
+            print(
+                "CONTROL expected-tu-paths-exist | "
+                + expected_dir
+                + " | "
+                + str(len(tus)),
+                flush=True,
+            )
 
         missing_db = os.path.join(directory, "missing.json")
         remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
