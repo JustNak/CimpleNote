@@ -1,11 +1,13 @@
 #include "cimplenote_build_id.h"
 #include "MainWindow.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
 #include <QGuiApplication>
 #include <QString>
+#include <QStyleHints>
 #include <QtWidgets/qtestsupport_widgets.h>
 
 #include <cstdio>
@@ -99,6 +101,9 @@ int main(int argc, char *argv[])
         }
     }
     QApplication application(argc, argv);
+    QApplication::setStyle("Fusion");
+    Theme::apply(application.styleHints()->colorScheme());
+    QObject::connect(application.styleHints(), &QStyleHints::colorSchemeChanged, Theme::apply);
     const QStringList arguments = application.arguments();
     const bool smoke = argumentIs(arguments, "--smoke");
     MainWindow window;

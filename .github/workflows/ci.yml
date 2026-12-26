@@ -170,6 +170,8 @@ jobs:
           path: |
             ${{ github.workspace }}/artifacts/tst_smoke.png
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
+            ${{ github.workspace }}/artifacts/tst_theme_light.png
+            ${{ github.workspace }}/artifacts/tst_theme_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -366,6 +368,8 @@ jobs:
           path: |
             ${{ github.workspace }}/artifacts/tst_smoke.png
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
+            ${{ github.workspace }}/artifacts/tst_theme_light.png
+            ${{ github.workspace }}/artifacts/tst_theme_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -532,6 +536,8 @@ jobs:
           path: |
             ${{ github.workspace }}/artifacts/tst_smoke.png
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
+            ${{ github.workspace }}/artifacts/tst_theme_light.png
+            ${{ github.workspace }}/artifacts/tst_theme_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 

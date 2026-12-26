@@ -68,8 +68,8 @@ import subprocess
 import sys
 
 # Expected TUs are the sorted union of *.txt files in --expected-dir
-# (default: ci/sanitizer_expected next to this script). On main that
-# union is src/app/MainWindow.cpp, src/app/main.cpp, tests/tst_smoke.cpp.
+# (default: ci/sanitizer_expected next to this script). On this branch
+# that union is app.txt plus theme.txt (Theme.cpp and tst_theme.cpp).
 
 _TU_LINE = re.compile(r"^[A-Za-z0-9_./+-]+$")
 
@@ -227,6 +227,20 @@ TU_SPEC = {
             "include/QtGui",
         ],
     },
+    "src/app/Theme.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+        ],
+    },
     "src/app/main.cpp": {
         "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
         "includes": [
@@ -262,6 +276,28 @@ TU_SPEC = {
             "include/QtWidgets",
             "include/QtGui",
             "include/QtTest",
+        ],
+    },
+    "tests/tst_theme.cpp": {
+        "defines": [
+            "QT_CORE_LIB",
+            "QT_GUI_LIB",
+            ("QT_TESTCASE_BUILDDIR", ("binary", "tests")),
+            ("QT_TESTCASE_SOURCEDIR", ("source", "tests")),
+            "QT_TESTLIB_LIB",
+            "QT_WIDGETS_LIB",
+        ],
+        "includes": [
+            ("binary", "tests/tst_theme_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtCore",
+            "include",
+            "mkspecs/linux-g++",
+            "include/QtTest",
+            "include/QtWidgets",
+            "include/QtGui",
         ],
     },
 }
@@ -308,21 +344,34 @@ def link_body(name, qt, module_archives=()):
             qlib + "/libQt6Core.so.6.12.1",
         ]
         output = "CimpleNote"
-    elif name == "tst_smoke":
+    elif name in ("tst_smoke", "tst_theme"):
         objects = [
-            "CMakeFiles/tst_smoke.dir/tst_smoke_autogen/mocs_compilation.cpp.o",
-            "CMakeFiles/tst_smoke.dir/tst_smoke.cpp.o",
+            "CMakeFiles/" + name + ".dir/" + name + "_autogen/mocs_compilation.cpp.o",
+            "CMakeFiles/" + name + ".dir/" + name + ".cpp.o",
         ]
-        libs = [
-            "../src/app/libcimplenote_window.a",
-            qlib + "/libQt6Test.so.6.12.1",
-            qlib + "/libQt6Widgets.so.6.12.1",
-            qlib + "/libQt6Gui.so.6.12.1",
-            "/usr/lib/x86_64-linux-gnu/libGLX.so",
-            "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
-            qlib + "/libQt6Core.so.6.12.1",
-        ]
-        output = "tst_smoke"
+        # tst_smoke links cimplenote_window then Qt6::Test. theme_tests.cmake
+        # uses cimplenote_add_qt_test, which links Qt6::Test first.
+        if name == "tst_theme":
+            libs = [
+                qlib + "/libQt6Test.so.6.12.1",
+                "../src/app/libcimplenote_window.a",
+                qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Gui.so.6.12.1",
+                "/usr/lib/x86_64-linux-gnu/libGLX.so",
+                "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+                qlib + "/libQt6Core.so.6.12.1",
+            ]
+        else:
+            libs = [
+                "../src/app/libcimplenote_window.a",
+                qlib + "/libQt6Test.so.6.12.1",
+                qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Gui.so.6.12.1",
+                "/usr/lib/x86_64-linux-gnu/libGLX.so",
+                "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+                qlib + "/libQt6Core.so.6.12.1",
+            ]
+        output = name
     else:
         raise KeyError(name)
     return [
@@ -349,6 +398,7 @@ ARCHIVE_BODIES = [
         "libcimplenote_window.a",
         "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
         "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/Theme.cpp.o",
     ],
     ["libcimplenote_window.a"],
 ]
@@ -360,6 +410,7 @@ LINK_FILES = [
     ("cimplenote_window", "src/app/CMakeFiles/cimplenote_window.dir/link.txt"),
     ("CimpleNote", "src/app/CMakeFiles/CimpleNote.dir/link.txt"),
     ("tst_smoke", "tests/CMakeFiles/tst_smoke.dir/link.txt"),
+    ("tst_theme", "tests/CMakeFiles/tst_theme.dir/link.txt"),
 ]
 
 CC1_SANITIZE = (
