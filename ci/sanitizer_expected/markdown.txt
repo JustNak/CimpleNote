@@ -1,0 +1,6 @@
+src/markdown/BlockState.cpp
+src/markdown/HtmlRenderer.cpp
+src/markdown/InlineScanner.cpp
+src/markdown/MarkdownEngine.cpp
+src/markdown/Span.cpp
+tests/tst_markdown.cpp
