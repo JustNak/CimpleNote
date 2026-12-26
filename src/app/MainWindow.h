@@ -10,6 +10,7 @@ class QAction;
 class QCloseEvent;
 class QEvent;
 class QHBoxLayout;
+class QListWidget;
 class QResizeEvent;
 class QMenu;
 class QMouseEvent;
@@ -53,8 +54,11 @@ private:
     void setupWindowChrome();
     void setupShell();
     void setupActions();
+    void setupSidebarActions();
     void setupLinuxControls(QHBoxLayout *row);
     void applyIcons();
+    void toggleSidebar();
+    void syncSidebar();
     void applyTitleRowInsets();
     void updateResizeFrame();
     void newTab();
@@ -92,6 +96,8 @@ private:
     QWidget *m_titleRow = nullptr;
     QWidget *m_dragRegion = nullptr;
     QWidget *m_resizeFrame = nullptr;
+    QWidget *m_sidebar = nullptr;
+    QListWidget *m_sidebarList = nullptr;
     QTabBar *m_tabBar = nullptr;
     QStackedWidget *m_editorStack = nullptr;
     QToolButton *m_menuButton = nullptr;

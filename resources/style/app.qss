@@ -1,5 +1,9 @@
-QWidget#titleRow {
-    background: palette(alternate-base);
+QWidget#shell,
+QWidget#titleRow,
+QWidget#contentRow,
+QStackedWidget#editorStack {
+    background: palette(base);
+    border: none;
 }
 
 QTabBar#tabBar {
@@ -10,32 +14,32 @@ QTabBar#tabBar {
 QTabBar#tabBar::tab {
     background: transparent;
     border: none;
-    margin: 0px;
-    padding-left: 12px;
-    padding-right: 8px;
+    border-radius: 6px;
+    margin: 4px 2px;
+    padding: 0px 12px;
     min-width: 80px;
     max-width: 200px;
-    color: palette(text);
+    color: palette(disabled, text);
     font-size: 12px;
     font-weight: 400;
 }
 
 QTabBar#tabBar::tab:selected {
-    background: palette(base);
-    border-top-left-radius: 3px;
-    border-top-right-radius: 3px;
+    background: palette(light);
+    color: palette(text);
     font-weight: 500;
 }
 
 QTabBar#tabBar::tab:hover:!selected {
     background: palette(light);
+    color: palette(text);
 }
 
 QToolButton#menuButton,
 QToolButton#newTabButton {
     background: transparent;
     border: none;
-    border-radius: 3px;
+    border-radius: 6px;
     padding: 0px;
 }
 
@@ -61,6 +65,55 @@ QToolButton#menuButton::menu-indicator {
     image: none;
     width: 0px;
     height: 0px;
+}
+
+QWidget#sidebar {
+    background: palette(alternate-base);
+    border: none;
+    border-right: 1px solid palette(mid);
+}
+
+QWidget#sidebar QLabel {
+    color: palette(text);
+    background: transparent;
+}
+
+QLabel#sidebarHeading {
+    color: palette(disabled, text);
+    padding: 2px 8px 6px 8px;
+}
+
+QLabel#sidebarShortcut {
+    color: palette(disabled, text);
+}
+
+QListWidget#sidebarTabList {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: palette(text);
+    font-size: 12px;
+}
+
+QListWidget#sidebarTabList::item {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 8px;
+    color: palette(text);
+}
+
+QListWidget#sidebarTabList::item:selected {
+    background: palette(light);
+    color: palette(text);
+}
+
+QListWidget#sidebarTabList::item:hover {
+    background: palette(light);
+}
+
+QWidget#sidebarDivider {
+    background: palette(midlight);
 }
 
 QMenu {

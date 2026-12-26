@@ -12,17 +12,24 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QCursor>
+#include <QEnterEvent>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QFont>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QKeySequence>
+#include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QRegion>
 #include <QResizeEvent>
@@ -39,10 +46,31 @@ namespace {
 int titleRowHeight()
 {
 #ifdef Q_OS_MACOS
-    return 28;
-#else
     return 32;
+#else
+    return 36;
 #endif
+}
+
+int tabPillHeight()
+{
+    return titleRowHeight() - 8;
+}
+
+QIcon sidebarModifiedIcon(const QPalette &palette)
+{
+    const int size = 16;
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QColor color = palette.color(QPalette::Active, QPalette::Text);
+    color.setAlphaF(static_cast<float>(0.65));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(QRectF(5.5, 5.5, 5.0, 5.0));
+    painter.end();
+    return QIcon(pixmap);
 }
 
 QString untitledTitle()
@@ -77,15 +105,6 @@ public:
         setFixedHeight(titleRowHeight());
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setAutoFillBackground(true);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        QWidget::paintEvent(event);
-        QPainter painter(this);
-        const QColor mid = palette().color(QPalette::Mid);
-        painter.fillRect(0, height() - 1, width(), 1, mid);
     }
 };
 
@@ -169,9 +188,111 @@ protected:
         if (size.width() > 200) {
             size.setWidth(200);
         }
-        size.setHeight(titleRowHeight());
+        size.setHeight(tabPillHeight());
         return size;
     }
+};
+
+class FileActionRow : public QWidget
+{
+public:
+    FileActionRow(QAction *action, QWidget *parent)
+        : QWidget(parent)
+        , m_action(action)
+    {
+        setAttribute(Qt::WA_Hover, true);
+        setCursor(Qt::PointingHandCursor);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(10, 6, 10, 6);
+        row->setSpacing(8);
+        m_label = new QLabel(this);
+        m_shortcut = new QLabel(this);
+        m_label->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        m_shortcut->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        m_shortcut->setObjectName(QStringLiteral("sidebarShortcut"));
+        m_shortcut->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        QFont chrome = QApplication::font();
+        chrome.setPixelSize(13);
+        m_label->setFont(chrome);
+        QFont hint = chrome;
+        hint.setPixelSize(12);
+        m_shortcut->setFont(hint);
+        row->addWidget(m_label, 1);
+        row->addWidget(m_shortcut, 0);
+        syncFromAction();
+        if (m_action != nullptr) {
+            connect(m_action, &QAction::changed, this, [this]() { syncFromAction(); });
+        }
+    }
+
+    QSize sizeHint() const override
+    {
+        return QSize(204, 28);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!m_hover || !isEnabled()) {
+            return;
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().color(QPalette::Light));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 1.0, -2.0, -1.0), 6.0, 6.0);
+    }
+
+    void enterEvent(QEnterEvent *event) override
+    {
+        QWidget::enterEvent(event);
+        m_hover = true;
+        update();
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        QWidget::leaveEvent(event);
+        m_hover = false;
+        update();
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange) {
+            syncFromAction();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())
+            && m_action != nullptr && m_action->isEnabled()) {
+            m_action->trigger();
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+private:
+    void syncFromAction()
+    {
+        if (m_action == nullptr) {
+            return;
+        }
+        m_label->setText(m_action->text());
+        m_shortcut->setText(m_action->shortcut().toString(QKeySequence::NativeText));
+        setEnabled(m_action->isEnabled());
+        update();
+    }
+
+    QAction *m_action = nullptr;
+    QLabel *m_label = nullptr;
+    QLabel *m_shortcut = nullptr;
+    bool m_hover = false;
 };
 
 class LinuxCaptionButton : public QAbstractButton
@@ -423,8 +544,9 @@ void MainWindow::setupShell()
     m_menuButton->setFocusPolicy(Qt::TabFocus);
     m_menuButton->setFixedSize(24, 24);
     m_menuButton->setIconSize(QSize(16, 16));
-    m_menuButton->setPopupMode(QToolButton::InstantPopup);
+    m_menuButton->setPopupMode(QToolButton::DelayedPopup);
     m_menuButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_menuButton->setArrowType(Qt::NoArrow);
     row->addWidget(m_menuButton, 0, Qt::AlignVCenter);
     row->addSpacing(8);
 
@@ -451,10 +573,53 @@ void MainWindow::setupShell()
         setupLinuxControls(row);
     }
 
-    m_editorStack = new QStackedWidget(m_shell);
+    auto *content = new QWidget(m_shell);
+    content->setObjectName(QStringLiteral("contentRow"));
+    auto *contentRow = new QHBoxLayout(content);
+    contentRow->setContentsMargins(0, 0, 0, 0);
+    contentRow->setSpacing(0);
+
+    m_sidebar = new QWidget(content);
+    m_sidebar->setObjectName(QStringLiteral("sidebar"));
+    m_sidebar->setFixedWidth(220);
+    m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    m_sidebar->setVisible(false);
+    auto *sidebarLayout = new QVBoxLayout(m_sidebar);
+    sidebarLayout->setContentsMargins(8, 12, 8, 12);
+    sidebarLayout->setSpacing(4);
+    auto *heading = new QLabel(QStringLiteral("Open Notes"), m_sidebar);
+    heading->setObjectName(QStringLiteral("sidebarHeading"));
+    QFont headingFont = QApplication::font();
+    headingFont.setPixelSize(11);
+    heading->setFont(headingFont);
+    sidebarLayout->addWidget(heading);
+    m_sidebarList = new QListWidget(m_sidebar);
+    m_sidebarList->setObjectName(QStringLiteral("sidebarTabList"));
+    m_sidebarList->setFrameShape(QFrame::NoFrame);
+    m_sidebarList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_sidebarList->setIconSize(QSize(16, 16));
+    m_sidebarList->setSpacing(2);
+    m_sidebarList->setFocusPolicy(Qt::NoFocus);
+    sidebarLayout->addWidget(m_sidebarList, 1);
+    connect(m_sidebarList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (item == nullptr || m_tabBar == nullptr) {
+            return;
+        }
+        m_tabBar->setCurrentIndex(m_sidebarList->row(item));
+    });
+    connect(m_sidebarList, &QListWidget::currentRowChanged, this, [this](int listRow) {
+        if (listRow < 0 || m_tabBar == nullptr || m_tabBar->currentIndex() == listRow) {
+            return;
+        }
+        m_tabBar->setCurrentIndex(listRow);
+    });
+
+    m_editorStack = new QStackedWidget(content);
     m_editorStack->setObjectName(QStringLiteral("editorStack"));
+    contentRow->addWidget(m_sidebar);
+    contentRow->addWidget(m_editorStack, 1);
     root->addWidget(titleRow);
-    root->addWidget(m_editorStack, 1);
+    root->addWidget(content, 1);
     setCentralWidget(m_shell);
 
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int index) { onCurrentTabChanged(index); });
@@ -500,8 +665,10 @@ void MainWindow::setupLinuxControls(QHBoxLayout *row)
 
 void MainWindow::setupActions()
 {
-    m_menu = new QMenu(m_menuButton);
+    m_menu = new QMenu(this);
+    m_menu->setObjectName(QStringLiteral("appMenu"));
     m_menuButton->setMenu(m_menu);
+    connect(m_menuButton, &QToolButton::clicked, this, [this]() { toggleSidebar(); });
 
     m_newTabAction = m_menu->addAction(QStringLiteral("New tab"));
     m_newTabAction->setObjectName(QStringLiteral("newTabAction"));
@@ -563,6 +730,67 @@ void MainWindow::setupActions()
     connect(previous, &QAction::triggered, this, [this]() { previousTab(); });
 
     m_saveAction->setEnabled(false);
+    setupSidebarActions();
+}
+
+void MainWindow::setupSidebarActions()
+{
+    if (m_sidebar == nullptr) {
+        return;
+    }
+    auto *layout = qobject_cast<QVBoxLayout *>(m_sidebar->layout());
+    if (layout == nullptr) {
+        return;
+    }
+    auto *divider = new QWidget(m_sidebar);
+    divider->setObjectName(QStringLiteral("sidebarDivider"));
+    divider->setFixedHeight(1);
+    divider->setAutoFillBackground(true);
+    layout->addWidget(divider);
+
+    auto addRow = [this, layout](QAction *action, const QString &name) {
+        auto *row = new FileActionRow(action, m_sidebar);
+        row->setObjectName(name);
+        layout->addWidget(row);
+    };
+    addRow(m_newTabAction, QStringLiteral("sidebarNewTab"));
+    addRow(m_openAction, QStringLiteral("sidebarOpen"));
+    addRow(m_saveAction, QStringLiteral("sidebarSave"));
+    addRow(m_saveAsAction, QStringLiteral("sidebarSaveAs"));
+    addRow(m_closeTabAction, QStringLiteral("sidebarCloseTab"));
+    addRow(m_quitAction, QStringLiteral("sidebarQuit"));
+}
+
+void MainWindow::toggleSidebar()
+{
+    if (m_sidebar == nullptr) {
+        return;
+    }
+    m_sidebar->setVisible(!m_sidebar->isVisible());
+}
+
+void MainWindow::syncSidebar()
+{
+    if (m_sidebarList == nullptr || m_tabBar == nullptr) {
+        return;
+    }
+    const QSignalBlocker blocker(m_sidebarList);
+    m_sidebarList->clear();
+    const QIcon modified = sidebarModifiedIcon(palette());
+    for (int index = 0; index < m_tabBar->count(); ++index) {
+        auto *item = new QListWidgetItem(m_tabBar->tabText(index));
+        const bool dirty = index < m_tabs.size() && m_tabs[index].editor != nullptr
+            && m_tabs[index].editor->document()->isModified();
+        item->setData(Qt::UserRole, dirty);
+        if (dirty) {
+            item->setIcon(modified);
+        }
+        m_sidebarList->addItem(item);
+    }
+    const int current = m_tabBar->currentIndex();
+    if (current >= 0 && current < m_sidebarList->count()) {
+        m_sidebarList->setCurrentRow(current);
+    }
 }
 
 void MainWindow::applyIcons()
@@ -647,16 +875,22 @@ MainWindow::LinuxDesktop MainWindow::detectLinuxDesktop() const
 
 QPlainTextEdit *MainWindow::createEditor()
 {
-    auto *editor = new QPlainTextEdit;
+    auto *page = new QWidget;
+    page->setObjectName(QStringLiteral("editorPage"));
+    auto *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(32, 28, 32, 28);
+    pageLayout->setSpacing(0);
+    auto *editor = new QPlainTextEdit(page);
     editor->setObjectName(QStringLiteral("editor"));
     editor->setFrameStyle(QFrame::NoFrame);
     editor->setPlaceholderText(QString());
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(14);
     editor->setFont(font);
-    editor->document()->setDocumentMargin(12);
+    editor->document()->setDocumentMargin(0);
     editor->setUndoRedoEnabled(true);
     editor->document()->setModified(false);
+    pageLayout->addWidget(editor);
     connect(editor, &QPlainTextEdit::textChanged, this, [this]() { onEditorTextChanged(); });
     connect(editor->document(), &QTextDocument::modificationChanged, this, [this](bool) { onModificationChanged(); });
     return editor;
@@ -668,7 +902,7 @@ void MainWindow::newTab()
     session.editor = createEditor();
     session.document = new Document(this);
     const int index = m_tabBar->addTab(untitledTitle());
-    m_editorStack->insertWidget(index, session.editor);
+    m_editorStack->insertWidget(index, session.editor->parentWidget());
     m_tabs.insert(index, session);
     attachTabButton(index);
     applyEditorPolicy(index);
@@ -679,6 +913,7 @@ void MainWindow::newTab()
     updateWindowTitle();
     updateSaveEnabled();
     syncEditorName();
+    syncSidebar();
 }
 
 void MainWindow::attachTabButton(int index)
@@ -905,8 +1140,12 @@ void MainWindow::closeTabAt(int index, bool promptIfModified)
     }
     TabSession session = m_tabs.takeAt(index);
     m_tabBar->removeTab(index);
-    m_editorStack->removeWidget(session.editor);
+    QWidget *page = session.editor->parentWidget();
+    m_editorStack->removeWidget(page);
     session.editor->deleteLater();
+    if (page != nullptr) {
+        page->deleteLater();
+    }
     session.document->deleteLater();
     if (m_tabs.isEmpty()) {
         newTab();
@@ -914,6 +1153,7 @@ void MainWindow::closeTabAt(int index, bool promptIfModified)
         updateWindowTitle();
         updateSaveEnabled();
         syncEditorName();
+        syncSidebar();
         if (QPlainTextEdit *editor = currentEditor()) {
             editor->setFocus();
         }
@@ -974,6 +1214,7 @@ void MainWindow::onTabMoved(int from, int to)
     m_editorStack->removeWidget(widget);
     m_editorStack->insertWidget(to, widget);
     syncEditorName();
+    syncSidebar();
 }
 
 void MainWindow::onCurrentTabChanged(int index)
@@ -986,6 +1227,7 @@ void MainWindow::onCurrentTabChanged(int index)
     updateWindowTitle();
     updateSaveEnabled();
     syncEditorName();
+    syncSidebar();
     for (const TabSession &tab : m_tabs) {
         if (tab.button != nullptr) {
             tab.button->update();
@@ -1008,10 +1250,12 @@ void MainWindow::onEditorTextChanged()
 void MainWindow::onModificationChanged()
 {
     updateSaveEnabled();
-    const int index = currentIndex();
-    if (index >= 0 && index < m_tabs.size() && m_tabs[index].button != nullptr) {
-        m_tabs[index].button->update();
+    for (const TabSession &tab : m_tabs) {
+        if (tab.button != nullptr) {
+            tab.button->update();
+        }
     }
+    syncSidebar();
 }
 
 void MainWindow::updateTabTitle(int index)
@@ -1020,6 +1264,7 @@ void MainWindow::updateTabTitle(int index)
         return;
     }
     m_tabBar->setTabText(index, noteTitle(index));
+    syncSidebar();
 }
 
 void MainWindow::updateWindowTitle()
@@ -1141,6 +1386,7 @@ void MainWindow::changeEvent(QEvent *event)
     }
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
         applyIcons();
+        syncSidebar();
     }
 }
 

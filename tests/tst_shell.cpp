@@ -13,9 +13,12 @@
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLayoutItem>
+#include <QListWidget>
+#include <QMargins>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QScopeGuard>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -36,21 +39,30 @@ QString artifactDirectory()
     return QDir::temp().filePath(QStringLiteral("cimplenote-theme"));
 }
 
-void clickBox(QMessageBox::StandardButton button)
+void clickBox(QMessageBox::StandardButton button, const QString &title)
 {
     QWidget *modal = QApplication::activeModalWidget();
     auto *box = qobject_cast<QMessageBox *>(modal);
+    QAbstractButton *target = box != nullptr ? box->button(button) : nullptr;
+    const auto dismiss = qScopeGuard([box, target, modal]() {
+        if (target != nullptr) {
+            QTest::mouseClick(target, Qt::LeftButton);
+            return;
+        }
+        if (box != nullptr) {
+            box->reject();
+            return;
+        }
+        if (modal != nullptr) {
+            modal->close();
+        }
+    });
     QVERIFY2(box != nullptr, "FAIL expected a CimpleNote close prompt");
-    QVERIFY(box->text().startsWith(QStringLiteral("Save changes to \"")));
-    QVERIFY(box->text().endsWith(QStringLiteral("\"?")));
+    QVERIFY2(target != nullptr, "FAIL expected a close-prompt button");
+    QCOMPARE(box->text(), QStringLiteral("Save changes to \"%1\"?").arg(title));
 #ifndef Q_OS_MACOS
-    // Qt on macOS does not surface QMessageBox::question's title as
-    // windowTitle() (no title bar on alerts / the offscreen cocoa path).
     QCOMPARE(box->windowTitle(), QStringLiteral("CimpleNote"));
 #endif
-    QAbstractButton *target = box->button(button);
-    QVERIFY(target != nullptr);
-    QTest::mouseClick(target, Qt::LeftButton);
 }
 
 QByteArray sha256(const QByteArray &bytes)
@@ -93,7 +105,14 @@ private:
         if (stack == nullptr || index < 0 || index >= stack->count()) {
             return nullptr;
         }
-        return qobject_cast<QPlainTextEdit *>(stack->widget(index));
+        QWidget *page = stack->widget(index);
+        if (page == nullptr) {
+            return nullptr;
+        }
+        if (auto *editor = qobject_cast<QPlainTextEdit *>(page)) {
+            return editor;
+        }
+        return page->findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     }
 
     TabButton *tabButtonAt(QTabBar *bar, int index) const
@@ -156,6 +175,20 @@ void ShellTest::chromeAndMenu()
         QVERIFY(button->objectName() != QStringLiteral("saveButton"));
     }
 
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *sidebarList = window.findChild<QListWidget *>(QStringLiteral("sidebarTabList"));
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(sidebarList != nullptr);
+    QCOMPARE(sidebar->width(), 220);
+    QVERIFY(!sidebar->isVisible());
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    QCOMPARE(sidebar->width(), 220);
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!sidebar->isVisible());
+
     auto *menu = menuButton->menu();
     QVERIFY(menu != nullptr);
     const QList<QAction *> actions = menu->actions();
@@ -201,6 +234,24 @@ void ShellTest::chromeAndMenu()
     QTest::keyClicks(editor, QStringLiteral("notes"));
     QVERIFY(editor->document()->isModified());
     QVERIFY(saveAction->isEnabled());
+
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    auto *sidebarNewTab = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
+    QVERIFY(sidebarNewTab != nullptr);
+    QTest::mouseClick(sidebarNewTab, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar != nullptr);
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 1);
+    QVERIFY(sidebarList->item(0) != nullptr);
+    QVERIFY(QTest::qWaitFor([&]() { return sidebarList->visualItemRect(sidebarList->item(0)).isValid(); }, 1000));
+    const QRect first = sidebarList->visualItemRect(sidebarList->item(0));
+    QTest::mouseClick(sidebarList->viewport(), Qt::LeftButton, Qt::NoModifier, first.center());
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->currentIndex(), 0);
 }
 
 void ShellTest::sizesAndElide()
@@ -212,9 +263,9 @@ void ShellTest::sizesAndElide()
     auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
     QVERIFY(titleRow != nullptr);
 #ifdef Q_OS_MACOS
-    QCOMPARE(titleRow->height(), 28);
-#else
     QCOMPARE(titleRow->height(), 32);
+#else
+    QCOMPARE(titleRow->height(), 36);
 #endif
 
     auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
@@ -232,7 +283,13 @@ void ShellTest::sizesAndElide()
     QVERIFY(root != nullptr);
     QCOMPARE(root->count(), 2);
     QCOMPARE(root->itemAt(0)->widget(), titleRow);
-    auto *stack = qobject_cast<QStackedWidget *>(root->itemAt(1)->widget());
+    auto *content = root->itemAt(1)->widget();
+    QVERIFY(content != nullptr);
+    QCOMPARE(content->objectName(), QStringLiteral("contentRow"));
+    auto *sidebar = content->findChild<QWidget *>(QStringLiteral("sidebar"));
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(!sidebar->isVisible());
+    auto *stack = content->findChild<QStackedWidget *>(QStringLiteral("editorStack"));
     QVERIFY(stack != nullptr);
     QCOMPARE(stack->objectName(), QStringLiteral("editorStack"));
 
@@ -240,7 +297,11 @@ void ShellTest::sizesAndElide()
     QVERIFY(editor != nullptr);
     QCOMPARE(editor->font().pixelSize(), 14);
     QCOMPARE(editor->frameWidth(), 0);
-    QCOMPARE(qRound(editor->document()->documentMargin()), 12);
+    auto *page = editor->parentWidget();
+    QVERIFY(page != nullptr);
+    QVERIFY(page->layout() != nullptr);
+    QCOMPARE(page->layout()->contentsMargins(), QMargins(32, 28, 32, 28));
+    QCOMPARE(qRound(editor->document()->documentMargin()), 0);
     QVERIFY(editor->placeholderText().isEmpty());
 
     auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
@@ -351,7 +412,7 @@ void ShellTest::closePromptCancelDiscardSave()
     QVERIFY(editor->document()->isUndoAvailable());
     QCOMPARE(editor->toPlainText(), QStringLiteral("keep me"));
 
-    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Cancel); });
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Cancel, QStringLiteral("keep me")); });
     closeTabAction->trigger();
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 1);
@@ -364,7 +425,7 @@ void ShellTest::closePromptCancelDiscardSave()
     QCOMPARE(tabBar->count(), 2);
     tabBar->setCurrentIndex(0);
     QCoreApplication::processEvents();
-    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard); });
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard, QStringLiteral("keep me")); });
     closeTabAction->trigger();
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 1);
@@ -376,7 +437,7 @@ void ShellTest::closePromptCancelDiscardSave()
     QVERIFY2(window.saveToPath(path, nullptr), "FAIL saveToPath for close-prompt Save");
     QTest::keyClicks(remaining, QStringLiteral("saved-body"));
     const QByteArray expected = remaining->toPlainText().toUtf8();
-    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Save); });
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Save, QStringLiteral("saved-body")); });
     closeTabAction->trigger();
     QCoreApplication::processEvents();
     QCOMPARE(fileSha(path), sha256(expected));
@@ -401,7 +462,7 @@ void ShellTest::windowTitleAndLastTab()
     QCOMPARE(window.windowTitle(), QStringLiteral("Meeting notes - CimpleNote"));
     QCOMPARE(tabBar->tabText(0), QStringLiteral("Meeting notes"));
 
-    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard); });
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard, QStringLiteral("Meeting notes")); });
     closeTabAction->trigger();
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 1);
@@ -447,8 +508,8 @@ void ShellTest::tabReorderKeepsStack()
 
     QCOMPARE(tabBar->count(), 2);
     QCOMPARE(stack->count(), 2);
-    auto *left = qobject_cast<QPlainTextEdit *>(stack->widget(0));
-    auto *right = qobject_cast<QPlainTextEdit *>(stack->widget(1));
+    auto *left = editorAt(window, 0);
+    auto *right = editorAt(window, 1);
     QVERIFY(left != nullptr);
     QVERIFY(right != nullptr);
     QCOMPARE(left->toPlainText(), QStringLiteral("second"));
@@ -510,13 +571,34 @@ void ShellTest::grabLightAndDark()
     QCOMPARE(tabButtonAt(tabBar, 0)->markerState(), QStringLiteral("disc"));
     QCOMPARE(tabButtonAt(tabBar, 1)->markerState(), QStringLiteral("disc"));
 
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    QVERIFY(menuButton != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(!sidebar->isVisible());
+
     Theme::apply(Qt::ColorScheme::Light);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_light.png"));
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    QTest::mouseMove(active, QPoint(24, 40));
+    QCoreApplication::processEvents();
+    saveGrab(window, QStringLiteral("tst_shell_sidebar_light.png"));
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!sidebar->isVisible());
 
     Theme::apply(Qt::ColorScheme::Dark);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_dark.png"));
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    QTest::mouseMove(active, QPoint(24, 40));
+    QCoreApplication::processEvents();
+    saveGrab(window, QStringLiteral("tst_shell_sidebar_dark.png"));
 }
 
 QTEST_MAIN(ShellTest)

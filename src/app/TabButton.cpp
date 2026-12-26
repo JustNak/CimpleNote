@@ -2,6 +2,7 @@
 
 #include "Icons.h"
 
+#include <QColor>
 #include <QCursor>
 #include <QEnterEvent>
 #include <QEvent>
@@ -124,8 +125,8 @@ void TabButton::paintEvent(QPaintEvent *)
 
     if (hovered) {
         painter.setPen(Qt::NoPen);
-        painter.setBrush(palette().color(QPalette::Mid));
-        painter.drawRoundedRect(bounds, 3.0, 3.0);
+        painter.setBrush(palette().color(QPalette::Light));
+        painter.drawRoundedRect(bounds, 6.0, 6.0);
         const QPixmap glyph = Icons::stroke(
             QStringLiteral(":/icons/x.svg"),
             12,
@@ -138,8 +139,10 @@ void TabButton::paintEvent(QPaintEvent *)
 
     if (modified) {
         painter.setPen(Qt::NoPen);
-        painter.setBrush(palette().color(QPalette::Text));
-        painter.drawEllipse(bounds.center(), 3.0, 3.0);
+        QColor disc = palette().color(QPalette::Active, QPalette::Text);
+        disc.setAlphaF(static_cast<float>(0.65));
+        painter.setBrush(disc);
+        painter.drawEllipse(QRectF(5.5, 5.5, 5.0, 5.0));
         return;
     }
 

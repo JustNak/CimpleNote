@@ -32,8 +32,8 @@ Linux: `Qt::ExpandedClientAreaHint` is not implemented on X11 or Wayland. Linux 
 ## 2. One row
 `QMainWindow` → central `QWidget` (`objectName: shell`), `QVBoxLayout`, margins 0, spacing 0:
 
-1. Title-bar row (`objectName: titleRow`). Height **32** on Windows and Linux (matches the Win11 46×32 caption buttons; the buttons fill the row exactly). Height **28** on macOS (native traffic lights untouched). Background `AlternateBase`. A 1px `Mid` bottom hairline is painted as an overlay so it does not shrink the content box.
-2. Editors: `QStackedWidget` (`editorStack`), one `QPlainTextEdit` per tab, each with `objectName: editor`; the current one is the visible one. The stack order follows `QTabBar::tabMoved`. There is no row between `titleRow` and the editor.
+1. Title-bar row (`objectName: titleRow`). Height **36** on Windows and Linux. Height **32** on macOS. Background `Base` (same calm tone as the editor). No full-width `Mid` hairline. Tabs float inside the row with 4px vertical margin so they are not flush against the edges. Native Win11 caption buttons stay 32px at the top-right; native traffic lights stay in their OS band.
+2. Body (`objectName: contentRow`): a collapsible left sidebar (`objectName: sidebar`, width 220, hidden by default) beside `QStackedWidget` (`editorStack`). One `QPlainTextEdit` per tab, each with `objectName: editor`; the current one is the visible one. The stack order follows `QTabBar::tabMoved`. There is no extra chrome row between `titleRow` and the writing canvas.
 
 The row is one horizontal layout. Order:
 
@@ -42,17 +42,17 @@ The row is one horizontal layout. Order:
 ```
 
 - macOS left inset is **78px padding** on `titleRow` (not a layout child), so the native lights have 13px clear and content starts at 78. Windows right inset is 146px padding (Qt-painted captions, not our widgets). Linux right inset is 92 (KDE/unknown) or 40 (GNOME/Hyprland) for the buttons we draw, which are trailing children of the row layout, not interactive file/app controls.
-- `menuButton` (`QToolButton`, objectName `menuButton`) is the **first child** of the row layout on every OS. 24×24, Lucide `menu`, 16px icon, tooltip `Menu`, auto-raise, radius 3. On Windows, KDE, GNOME and Hyprland it sits at the far left of the row (8px pad from the content edge). On macOS it sits immediately after the 78px inset. Then 8px before the tabs. Hover `Light`, pressed `Midlight`, focus 1px `Highlight` inset with `Light` fill, open state same as hover. This is the only file/app control in the row. The button opens a `QMenu` anchored under it and **left-aligned** to it.
-- Tabs: `QTabBar` (`tabBar`), closable, movable, `documentMode` true, `usesScrollButtons` when they overflow. Tabs fill the full row height. Max width 200, `ElideRight`.
+- `menuButton` (`QToolButton`, objectName `menuButton`) is the **first child** of the row layout on every OS. 24×24, Lucide `menu`, 16px icon, tooltip `Menu`, auto-raise, radius 6. On Windows, KDE, GNOME and Hyprland it sits at the far left of the row (8px pad from the content edge). On macOS it sits immediately after the 78px inset. Then 8px before the tabs. Hover `Light`, pressed `Midlight`, focus 1px `Highlight` inset with `Light` fill. Bare-stroke icon only: no tinted square or decorative pill at rest. A left click toggles `sidebar`. The same `QAction`s stay on `MainWindow` (shortcuts work with the sidebar collapsed). A `QMenu` with those actions remains a DelayedPopup fallback on `menuButton`.
+- Tabs: `QTabBar` (`tabBar`), closable, movable, `documentMode` true, `usesScrollButtons` when they overflow. Floating rounded pills (`border-radius` 6, vertical margin 4, horizontal padding 12, 4px gap). Max width 200, `ElideRight`. Active tab: `Light` fill, `font-weight` 500, `Text`, no border, no top accent lightbar. Inactive tab: transparent, muted Disabled Text; hover `Light` fill and `Text`.
 - `+` (`QToolButton`, objectName `newTabButton`, bound to `newTabAction`): 24×24 on every OS, 16px Lucide `plus`, 4px after the last tab, tooltip `New note`.
 - Drag space: one empty widget (`objectName: dragRegion`), `flex`/stretch, minimum width 48px, ignores mouse events for other handlers and calls `windowHandle()->startSystemMove()` on left press. The tab bar is width-capped; tabs never push into the free space. Every pixel of the row that is not a tab, the `+`, `menuButton` or an OS control is drag region. Right click on the free space opens the OS window menu where the OS has one. Tab drag-reorder stays inside the tab bar; dragging a tab out of the bar is not supported in this unit.
 - The right side holds only the caption/window controls (none extra on macOS).
 
 No `QTabWidget`. No status bar. No `QMenuBar`. No separate 40px header, no Open/Save tool buttons in the row, and no separate note-title label: there is no `noteTitle` object. The active tab already shows the note title.
 
-Active tab: no accent strip on the top edge. It is distinguished only by sharing the editor `Base` background (it merges into the editor) and covering the row hairline. 3px top radii. Owner request 2026-12-05 12:58 ICT.
+Active tab: no accent strip on the top edge. It is a floating `Light` pill on the shared `Base` surface. Owner request 2026-12-26.
 
-Shared centre line: every icon's ink bounding-box centre sits on the row's vertical middle within 0.5px (row-local y = 16 on Windows/Linux, 14 on macOS). That covers tab text, the 16×16 close/modified slot (glyph 12×12), `+` and Menu (24×24, 16×16 icon), the Win11 caption glyphs, the GNOME/KDE/Hyprland controls and the macOS traffic lights.
+Shared centre line: every icon's ink bounding-box centre sits on the row's vertical middle within 0.5px (row-local y = 18 on Windows/Linux, 16 on macOS). That covers tab text, the 16×16 close/modified slot (glyph 12×12), `+` and Menu (24×24, 16×16 icon), the Win11 caption glyphs, the GNOME/KDE/Hyprland controls and the macOS traffic lights.
 
 ## 3. Palette (installed by `src/app/Theme.cpp`, the ONLY file in `src/` allowed hex colours)
 `Theme::apply(Qt::ColorScheme)` builds a full `QPalette` from this table, calls `QApplication::setPalette`, then reloads the stylesheet (§5). It is called at startup with `styleHints()->colorScheme()` and on every `colorSchemeChanged`. `Qt::ColorScheme::Unknown` means Light.
@@ -78,26 +78,28 @@ All other roles in the Disabled group copy the Active group.
 ## 4. Sizes and type
 | Thing | Value |
 |---|---|
-| Title-bar row (`titleRow`) | 32 high on Windows and Linux; 28 high on macOS; tabs fill that height |
-| Tab | padding left 12, right 8; 6px gap before the close/marker slot; min width 80, max width **200**; text `ElideRight` |
-| Tab text | chrome font, pixel size 12; active tab weight 500, others 400 |
+| Title-bar row (`titleRow`) | 36 high on Windows and Linux; 32 high on macOS; tabs float with 4px vertical margin |
+| Tab | floating pill, radius 6; padding 0 12; 4px gap; min width 80, max width **200**; text `ElideRight` |
+| Tab text | chrome font, pixel size 12; active tab weight 500, others 400; inactive colour Disabled Text |
 | Close/marker slot | 16×16 `TabButton` (§6), `QTabBar::RightSide` |
-| `menuButton` | 24×24, icon 16×16, auto-raise, radius 3; 8px after the OS inset / content edge, 8px before the tabs |
-| `newTabButton` | 24×24, icon 16×16, auto-raise, radius 3; 4px after the last tab |
+| `menuButton` | 24×24, icon 16×16, auto-raise, radius 6; 8px after the OS inset / content edge, 8px before the tabs |
+| `newTabButton` | 24×24, icon 16×16, auto-raise, radius 6; 4px after the last tab |
 | `dragRegion` | stretch, minimum width 48 |
+| `sidebar` | width 220, hidden by default, `AlternateBase` fill, 1px `Mid` right divider |
 | Menu panel | min-width 252, 2px radius, 1px `Mid` border, no shadow, `Base` fill, 4px 0 padding |
 | Menu item | height 28; padding 0 12; 13px text; gap 28 between label and shortcut |
 | Menu separator | 1px `Mid`, margin 4px 8px, between Save As… and Close tab |
-| Editor | fixed font pixel size 14, frame none, document margin 12, no placeholder text |
+| Editor | fixed font pixel size 14, frame none, viewport margins 32 left/right and 28 top/bottom, document margin 0, no placeholder text |
 | Tooltip | chrome font pixel size 12, padding 4×8, radius 2, 1px Mid border |
 
 ## 5. Stylesheet
 One file `resources/style/app.qss`, in the Qt resource file, applied with `qApp->setStyleSheet`. Colours only as `palette(<role>)`, never hex or `rgb()` (`repo_rules` checks). It holds only what `QPalette` can't express:
-- Title-bar row background `palette(alternate-base)`. 1px `palette(mid)` bottom hairline painted as an overlay (does not shrink the 32/28px content box).
-- Inactive tabs transparent, so the hairline shows under them.
-- Selected tab: background `palette(base)` (same as the editor), 3px top radii, no accent strip on the top edge, no bottom border; the tab covers the hairline and merges into the editor.
-- Hover tab (not selected): background `palette(light)`.
-- Tool buttons (`menuButton`, `newTabButton`): transparent; hover `palette(light)`; pressed `palette(midlight)`; focus 1px `palette(highlight)` border inset 2 with `palette(light)` fill; radius 3. `menuButton` open state is the same as hover.
+- `shell`, `titleRow`, `contentRow`, and `editorStack` fill `palette(base)` so the header and canvas are one surface. No hairline under `titleRow`.
+- Inactive tabs transparent with Disabled Text.
+- Selected tab: floating pill, background `palette(light)`, radius 6, `font-weight` 500, `palette(text)`, no accent strip, no border.
+- Hover tab (not selected): background `palette(light)`, `palette(text)`.
+- Tool buttons (`menuButton`, `newTabButton`): transparent at rest; hover `palette(light)`; pressed `palette(midlight)`; focus 1px `palette(highlight)` border inset 2 with `palette(light)` fill; radius 6.
+- `sidebar`: `palette(alternate-base)` with a 1px `palette(mid)` right divider. List rows radius 6; hover/selected `palette(light)`. File action rows: flat, radius 6 hover `palette(light)`, native shortcut hints in Disabled Text.
 - `QMenu`: `palette(base)` fill, 1px `palette(mid)` border, 2px radius, no shadow. Item hover: `palette(highlight)` fill, `palette(highlighted-text)` for label and shortcut. Disabled: Disabled Text for label and shortcut.
 - Tooltip: `QToolTip` per §4.
 - Linux GNOME/KDE window: 1px `palette(mid)` outline. No outline on tilers.
@@ -107,14 +109,14 @@ Live switch = `Theme::apply` sets the palette, then re-sets the same stylesheet 
 Class `TabButton` (`src/app/TabButton.{h,cpp}`), a `QAbstractButton` painted with `QPainter` from palette roles, 16×16, tooltip `Close`.
 | Tab state | Not hovered | Hovered (tab or button) |
 |---|---|---|
-| Inactive, clean | hidden (paints nothing, still takes space so tab width is stable) | Lucide `x` 12×12, stroke 2, ButtonText, on a radius-3 Mid fill |
-| Inactive, modified | 6px disc, Text | `x` as above |
-| Active, clean | `x` 12×12, no fill | `x` on Mid fill |
-| Active, modified | 6px disc, Text | `x` on Mid fill |
-Clicking `x` closes the tab (§7). The disc is visible on every modified tab, including the active one, until hover.
+| Inactive, clean | hidden (paints nothing, still takes space so tab width is stable) | Lucide `x` 12×12, stroke 2, ButtonText, on a radius-6 Light fill |
+| Inactive, modified | 5px disc, Text at 65% opacity from the palette | `x` as above |
+| Active, clean | `x` 12×12, no fill | `x` on Light fill |
+| Active, modified | 5px disc, Text at 65% opacity from the palette | `x` on Light fill |
+Clicking `x` closes the tab (§7). The disc is visible on every modified tab, including the active one, until hover. Tests still name the hovered marker token `x-on-mid`.
 
 ## 7. Behaviour
-The hamburger opens a `QMenu` anchored under `menuButton` and left-aligned to it. No other items than the list below. No icon column. Shortcuts right-aligned in the item, shown with `QKeySequence::NativeText` (macOS shows ⌘ and ⇧). Typographic ellipsis in `Open…` and `Save As…`.
+A left click on `menuButton` toggles `sidebar` (hidden at startup). The DelayedPopup `QMenu` on `menuButton` is the fallback and still holds only the list below. The same `QAction`s are on `MainWindow`, so shortcuts work with the sidebar collapsed. Sidebar file rows are text-only (no icon boxes) and trigger those actions. `sidebarTabList` stays in sync with `tabBar`; a click switches the active tab; modified notes show a 5px disc. No other menu items than the list below. No icon column. Shortcuts right-aligned, shown with `QKeySequence::NativeText` (macOS shows ⌘ and ⇧). Typographic ellipsis in `Open…` and `Save As…`.
 
 | Action | Menu text (exact) | Shortcut | Tooltip (exact, icon-only) | Result |
 |---|---|---|---|---|
@@ -143,13 +145,13 @@ Assertions name the exact objectName, text, shortcut or path (team rule #8199). 
 - objectName `menuButton` exists and is the first child in the row layout (`titleRow`).
 - The `QMenu` on `menuButton` has action texts and shortcuts exactly as listed in §7: `New tab`, `Open…`, `Save`, `Save As…`, separator, `Close tab`, `Quit`, with `QKeySequence::New`, `Open`, `Save`, `SaveAs`, `Close`, `Quit` respectively. `saveAction` is disabled on an unmodified tab and enabled when that tab is modified.
 - There is no `noteTitle` object. There is no Open or Save tool button in `titleRow`.
-- Row height (`titleRow`) is 32 on non-mac and 28 on mac.
-- `newTabButton` is 24×24, `menuButton` is 24×24, `TabButton` is 16×16. `titleRow` sits above the current `editor` with no widget between them.
+- Row height (`titleRow`) is 36 on non-mac and 32 on mac.
+- `newTabButton` is 24×24, `menuButton` is 24×24, `TabButton` is 16×16. `titleRow` sits above `contentRow` (`sidebar` + `editorStack`). `sidebar` is hidden by default; clicking `menuButton` toggles it. Editor viewport margins are 32 left/right and 28 top/bottom.
 - Tab max width 200: a 300-character title elides and the tab is ≤ 200 wide.
 - Palette: for each scheme, every role in §3 equals the table hex exactly (`QColor::name()`).
 - Tooltips equal §7 exactly: `newTabButton` is `New note`, `menuButton` is `Menu`, `TabButton` is `Close`.
 - The marker state table in §6, driven by real `QTest` mouse moves and key presses (no setters).
 - The close prompt: Cancel keeps text, cursor position and undo; Discard closes; Save writes through `safeWrite` (sha256 of the file = sha256 of the text as UTF-8).
 - Window title is exactly `<note title> - CimpleNote` (empty tab: `Untitled - CimpleNote`).
-- `grab()` PNG of the window per OS per scheme (6 PNGs) uploaded next to the a3 reference PNGs; Keel compares them by eye against this spec before the PR is accepted.
+- `grab()` PNGs of the window per OS per scheme: `tst_shell_light.png` / `tst_shell_dark.png` (sidebar collapsed) and `tst_shell_sidebar_light.png` / `tst_shell_sidebar_dark.png` (sidebar open). Keel compares them by eye against this spec before the PR is accepted.
 - Manual checklist: `RISK-titlebar.md` (sha256 `d651848b`). CI does not tick those lines.
