@@ -849,8 +849,8 @@ void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int dep
             InlineScanner::appendEscaped(out, text.substr(a.start, a.end - a.start));
             break;
         }
-        if (inLink && a.kind == Atom::Kind::Image) {
-            InlineScanner::appendEscaped(out, inner);
+        if (inLink) {
+            scanHtml(out, inner, depth + 1, true);
             break;
         }
         out += "<a href=\"";

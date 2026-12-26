@@ -299,6 +299,42 @@ void closeListsTo(std::string& out, std::vector<Frame>& st, int depth)
     }
 }
 
+const Frame* innermostList(const std::vector<Frame>& st) noexcept
+{
+    for (auto it = st.rbegin(); it != st.rend(); ++it) {
+        if (it->k == CK::Quote && it->markerIndent >= 0) {
+            break;
+        }
+        if (it->k == CK::Ul || it->k == CK::Ol) {
+            return &(*it);
+        }
+    }
+    return nullptr;
+}
+
+void closeListsBeyondIndent(std::string& out, std::vector<Frame>& st, int indent)
+{
+    if (indent <= 0) {
+        closeListsTo(out, st, 0);
+        return;
+    }
+    while (listDepth(st) > 0) {
+        const Frame* inn = innermostList(st);
+        if (inn == nullptr || inn->contentIndent <= indent) {
+            break;
+        }
+        const std::size_t n = st.size();
+        closeList(out, st);
+        if (st.size() >= n) {
+            assert(st.size() < n);
+            if (st.empty()) {
+                break;
+            }
+            st.pop_back();
+        }
+    }
+}
+
 void splitCells(std::string_view line, std::vector<std::string_view>& cells)
 {
     cells.clear();
@@ -553,7 +589,10 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (fence.ok && !fence.info.empty()) {
             closePara(out, st);
             finishTable();
-            closeListsTo(out, st, 0);
+            closeListsBeyondIndent(out, st, indent);
+            if (!st.empty() && st.back().k == CK::Item) {
+                out += '\n';
+            }
             out += "<pre><code";
             const std::string_view lang = firstWord(fence.info);
             if (!lang.empty()) {
@@ -575,7 +614,10 @@ std::string HtmlRenderer::render(std::string_view doc)
             // Opener with no info, or a closer that leaked. Treat as opener.
             closePara(out, st);
             finishTable();
-            closeListsTo(out, st, 0);
+            closeListsBeyondIndent(out, st, indent);
+            if (!st.empty() && st.back().k == CK::Item) {
+                out += '\n';
+            }
             out += "<pre><code>";
             Frame f;
             f.k = CK::Fence;
@@ -593,7 +635,10 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (atx > 0) {
             closePara(out, st);
             finishTable();
-            closeListsTo(out, st, 0);
+            closeListsBeyondIndent(out, st, indent);
+            if (!st.empty() && st.back().k == CK::Item) {
+                out += '\n';
+            }
             out += "<h";
             out += static_cast<char>('0' + atx);
             out += '>';

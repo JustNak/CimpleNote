@@ -207,6 +207,11 @@ inline bool hrefIsSafe(std::string_view dest) noexcept
             colon = k;
             break;
         }
+        if (ch == '%' && k + 2 < dest.size() && dest[k + 1] == '3'
+            && (dest[k + 2] == 'a' || dest[k + 2] == 'A')) {
+            colon = k;
+            break;
+        }
         if (ch == '/' || ch == '?' || ch == '#') {
             return true;
         }

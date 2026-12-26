@@ -375,17 +375,22 @@ void testCheckerR1()
     CHECK_HTML("[d](data:text/html,<script>alert(1)</script>)",
                "<p>[d](data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;)</p>\n");
     CHECK_HTML("[x]( JAVASCRIPT:alert(1))", "<p>[x]( JAVASCRIPT:alert(1))</p>\n");
+    CHECK_HTML("[click](javascript%3Aalert(1))", "<p>[click](javascript%3Aalert(1))</p>\n");
+    CHECK_HTML("[click](javascript%3aalert(1))", "<p>[click](javascript%3aalert(1))</p>\n");
+    CHECK(MarkdownEngine::renderHtml("[click](javascript:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("![x](javascript:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[d](data:text/html,<script>alert(1)</script>)").find("href=")
+          == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x]( JAVASCRIPT:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[click](javascript%3Aalert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[click](javascript%3aalert(1))").find("href=") == std::string::npos);
     CHECK_HTML("[ok](https://ex.com)", "<p><a href=\"https://ex.com\">ok</a></p>\n");
     CHECK_HTML("[ok](/rel)", "<p><a href=\"/rel\">ok</a></p>\n");
     CHECK_HTML("[ok](#frag)", "<p><a href=\"#frag\">ok</a></p>\n");
     CHECK_HTML("[ok](mailto:a@b.com)", "<p><a href=\"mailto:a@b.com\">ok</a></p>\n");
     const std::string tableJs = "| h |\n| --- |\n| [click](javascript:alert(1)) |\n";
     const std::string tableHtml = MarkdownEngine::renderHtml(tableJs);
-    CHECK(tableHtml.find("javascript") == std::string::npos
-          || tableHtml.find("href=\"javascript") == std::string::npos);
-    CHECK(tableHtml.find("<a href=\"javascript:") == std::string::npos);
-    CHECK(tableHtml.find("<a href=\"JAVASCRIPT:") == std::string::npos);
-    CHECK(tableHtml.find("<a href=\"data:") == std::string::npos);
+    CHECK(tableHtml.find("href=") == std::string::npos);
 
     // 2. Overlapping inline atoms: code span then a later link.
     CHECK_HTML("`a\\*b` [z](http://x.com)",
@@ -695,12 +700,8 @@ void testScanPoolCapAndListSwitch()
     CHECK(nestLinks.size() == 57);
     CHECK(nestStrong.size() == 57);
 
-    const std::string nestLinksHtml =
-        "<p><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a "
-        "href=\"a\">[[*x*](a) trailing](a)</a></a></a></a></a></a></a></p>\n";
-    const std::string nestStrongHtml =
-        "<p><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a "
-        "href=\"a\">[**[*x*](a) tail**](a)</a></a></a></a></a></a></a></p>\n";
+    const std::string nestLinksHtml = "<p><a href=\"a\">[[*x*](a) trailing](a)</a></p>\n";
+    const std::string nestStrongHtml = "<p><a href=\"a\">[**[*x*](a) tail**](a)</a></p>\n";
     CHECK_HTML(nestLinks, nestLinksHtml);
     CHECK_HTML(nestStrong, nestStrongHtml);
 
@@ -708,10 +709,12 @@ void testScanPoolCapAndListSwitch()
     const std::string gotStrong = MarkdownEngine::renderHtml(nestStrong);
     CHECK(gotLinks.find("trailing") != std::string::npos);
     CHECK(gotStrong.find("tail") != std::string::npos);
-    CHECK(countNeedle(gotLinks, "<a href=\"a\">") == countNeedle(gotLinks, "</a>"));
-    CHECK(countNeedle(gotStrong, "<a href=\"a\">") == countNeedle(gotStrong, "</a>"));
-    CHECK(gotLinks.find("<a href=\"a\">") != std::string::npos);
-    CHECK(gotStrong.find("<a href=\"a\">") != std::string::npos);
+    CHECK(countNeedle(gotLinks, "<a href=\"a\">") == 1);
+    CHECK(countNeedle(gotLinks, "</a>") == 1);
+    CHECK(countNeedle(gotStrong, "<a href=\"a\">") == 1);
+    CHECK(countNeedle(gotStrong, "</a>") == 1);
+    CHECK(gotLinks.find("<a href=\"a\"><a") == std::string::npos);
+    CHECK(gotStrong.find("<a href=\"a\"><a") == std::string::npos);
     {
         const ScanResult sl = MarkdownEngine::scanLine(nestLinks, BlockState::none());
         CHECK(hasKind(sl.spans, SpanKind::Link));
@@ -743,7 +746,8 @@ void testScanPoolCapAndListSwitch()
     CHECK(!deepHtml.empty());
     CHECK(deepHtml.find('x') != std::string::npos);
     CHECK(countNeedle(deepHtml, "<a href=\"a\">") == countNeedle(deepHtml, "</a>"));
-    CHECK(countNeedle(deepHtml, "<a href=\"a\">") == 7);
+    CHECK(countNeedle(deepHtml, "<a href=\"a\">") == 1);
+    CHECK(deepHtml.find("<a href=\"a\"><a") == std::string::npos);
     CHECK(hasKind(deepScan.spans, SpanKind::Link));
     CHECK(static_cast<int>(deepScan.spans.size()) == 7);
 #ifdef NDEBUG
@@ -756,9 +760,10 @@ void testScanPoolCapAndListSwitch()
     const std::string nestedSwitch =
         "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n\n<ol>\n<li>c</li>\n</ol>\n</li>\n</ul>\n";
     CHECK_HTML("- a\n  - b\n  1. c", nestedSwitch);
-    CHECK(countNeedle(nestedSwitch, "<ul>") == countNeedle(nestedSwitch, "</ul>"));
-    CHECK(countNeedle(nestedSwitch, "<ol>") == countNeedle(nestedSwitch, "</ol>"));
-    CHECK(countNeedle(nestedSwitch, "<li>") == countNeedle(nestedSwitch, "</li>"));
+    const std::string nestedSwitchHtml = MarkdownEngine::renderHtml("- a\n  - b\n  1. c");
+    CHECK(countNeedle(nestedSwitchHtml, "<ul>") == countNeedle(nestedSwitchHtml, "</ul>"));
+    CHECK(countNeedle(nestedSwitchHtml, "<ol>") == countNeedle(nestedSwitchHtml, "</ol>"));
+    CHECK(countNeedle(nestedSwitchHtml, "<li>") == countNeedle(nestedSwitchHtml, "</li>"));
     const std::string switchHtml = MarkdownEngine::renderHtml("- a\n1. b");
     CHECK(switchHtml.find("</ul>\n<li>") == std::string::npos);
     CHECK(switchHtml.find("</ol>\n<li>") == std::string::npos);
@@ -769,9 +774,10 @@ void testListQuoteSetextImage()
     const std::string listQuotePara =
         "<ul>\n<li>a\n<blockquote>\n<p>b</p>\n</blockquote>\n</li>\n</ul>\n";
     CHECK_HTML("- a\n> b\n", listQuotePara);
-    CHECK(countNeedle(listQuotePara, "<ul>") == countNeedle(listQuotePara, "</ul>"));
-    CHECK(countNeedle(listQuotePara, "<li>") == countNeedle(listQuotePara, "</li>"));
-    CHECK(countNeedle(listQuotePara, "<blockquote>") == countNeedle(listQuotePara, "</blockquote>"));
+    const std::string listQuoteParaHtml = MarkdownEngine::renderHtml("- a\n> b\n");
+    CHECK(countNeedle(listQuoteParaHtml, "<ul>") == countNeedle(listQuoteParaHtml, "</ul>"));
+    CHECK(countNeedle(listQuoteParaHtml, "<li>") == countNeedle(listQuoteParaHtml, "</li>"));
+    CHECK(countNeedle(listQuoteParaHtml, "<blockquote>") == countNeedle(listQuoteParaHtml, "</blockquote>"));
 
     const std::string nestedThenQuoteList =
         "<ul>\n<li>a\n<ul>\n<li>b\n<blockquote>\n<ul>\n<li>c</li>\n</ul>\n</blockquote>\n"
@@ -786,13 +792,19 @@ void testListQuoteSetextImage()
         "<ul>\n<li>a\n<blockquote>\n<ul>\n<li>b</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n";
     CHECK_HTML("- a\n> - b", quoteList);
     CHECK(quoteList.find("<blockquote>\n<ul>\n<li>") != std::string::npos);
-    CHECK(MarkdownEngine::renderHtml("- a\n> - b").find("<blockquote>\n<li>") == std::string::npos);
+    const std::string quoteListHtml = MarkdownEngine::renderHtml("- a\n> - b");
+    CHECK(quoteListHtml.find("<blockquote>\n<li>") == std::string::npos);
+    CHECK(quoteListHtml.find("<blockquote><li>") == std::string::npos);
     CHECK_HTML("- a\n> - b\n> - c",
                "<ul>\n<li>a\n<blockquote>\n<ul>\n<li>b</li>\n<li>c</li>\n</ul>\n</blockquote>\n"
                "</li>\n</ul>\n");
     CHECK_HTML("- a\n>\n> - b", quoteList);
-    CHECK(MarkdownEngine::renderHtml("- a\n> - b\n> - c").find("<blockquote>\n<li>") == std::string::npos);
-    CHECK(MarkdownEngine::renderHtml("- a\n>\n> - b").find("<blockquote>\n<li>") == std::string::npos);
+    const std::string quoteList2 = MarkdownEngine::renderHtml("- a\n> - b\n> - c");
+    const std::string quoteList3 = MarkdownEngine::renderHtml("- a\n>\n> - b");
+    CHECK(quoteList2.find("<blockquote>\n<li>") == std::string::npos);
+    CHECK(quoteList2.find("<blockquote><li>") == std::string::npos);
+    CHECK(quoteList3.find("<blockquote>\n<li>") == std::string::npos);
+    CHECK(quoteList3.find("<blockquote><li>") == std::string::npos);
 
     CHECK_HTML("- a\n---", "<ul>\n<li>a</li>\n</ul>\n<hr>\n");
     CHECK_HTML("* a\n---", "<ul>\n<li>a</li>\n</ul>\n<hr>\n");
@@ -822,6 +834,27 @@ void testListQuoteSetextImage()
     CHECK(MarkdownEngine::renderHtml("[![alt](https://a)](https://b)").find("<a href=\"https://b\"><a")
           == std::string::npos);
     CHECK_HTML("![alt](https://a)", "<p><a href=\"https://a\">alt</a></p>\n");
+    CHECK_HTML("[[a](https://1)](https://2)", "<p><a href=\"https://2\">a</a></p>\n");
+    CHECK(MarkdownEngine::renderHtml("[[a](https://1)](https://2)").find("<a href=\"https://2\"><a")
+          == std::string::npos);
+    CHECK_HTML("[x [![alt](https://a)](https://b) y](https://c)",
+               "<p><a href=\"https://c\">x alt y</a></p>\n");
+    const std::string nestImg = MarkdownEngine::renderHtml("[x [![alt](https://a)](https://b) y](https://c)");
+    CHECK(countNeedle(nestImg, "<a href=") == 1);
+    CHECK(nestImg.find("<a href=\"https://c\"><a") == std::string::npos);
+
+    CHECK_HTML("- a\n  ```\n  hello\n  ```\n- b",
+               "<ul>\n<li>a\n<pre><code>hello\n</code></pre>\n</li>\n<li>b</li>\n</ul>\n");
+    const std::string fenceInLi = MarkdownEngine::renderHtml("- a\n  ```\n  hello\n  ```\n- b");
+    CHECK(countNeedle(fenceInLi, "<ul>") == 1);
+    CHECK(countNeedle(fenceInLi, "</ul>") == 1);
+    CHECK(fenceInLi.find("<li>a\n<pre><code>hello\n</code></pre>") != std::string::npos);
+    CHECK_HTML("> - a\n>   ```\n>   hello\n>   ```\n> - b",
+               "<blockquote>\n<ul>\n<li>a\n<pre><code>hello\n</code></pre>\n</li>\n<li>b</li>\n</ul>\n"
+               "</blockquote>\n");
+    const std::string qFenceInLi = MarkdownEngine::renderHtml("> - a\n>   ```\n>   hello\n>   ```\n> - b");
+    CHECK(countNeedle(qFenceInLi, "<ul>") == 1);
+    CHECK(qFenceInLi.find("<li>a\n<pre><code>hello\n</code></pre>") != std::string::npos);
 }
 
 } // namespace
