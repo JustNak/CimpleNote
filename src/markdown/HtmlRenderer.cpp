@@ -2,6 +2,7 @@
 #include "BlockState.h"
 #include "InlineScanner.h"
 
+#include <cassert>
 #include <cstddef>
 #include <cstring>
 #include <vector>
@@ -120,9 +121,21 @@ void closeFence(std::string& out, std::vector<Frame>& st)
     }
 }
 
+void closeQuote(std::string& out, std::vector<Frame>& st);
+void closeItem(std::string& out, std::vector<Frame>& st);
+void closeList(std::string& out, std::vector<Frame>& st);
+
 void closeItem(std::string& out, std::vector<Frame>& st)
 {
     closePara(out, st);
+    closeFence(out, st);
+    while (!st.empty() && st.back().k == CK::Quote) {
+        const std::size_t n = st.size();
+        closeQuote(out, st);
+        if (st.size() >= n) {
+            st.pop_back();
+        }
+    }
     closeFence(out, st);
     if (!st.empty() && st.back().k == CK::Item) {
         out += "</li>\n";
@@ -133,6 +146,21 @@ void closeItem(std::string& out, std::vector<Frame>& st)
 void closeList(std::string& out, std::vector<Frame>& st)
 {
     closeItem(out, st);
+    while (!st.empty() && st.back().k != CK::Ul && st.back().k != CK::Ol) {
+        const std::size_t n = st.size();
+        if (st.back().k == CK::Item) {
+            closeItem(out, st);
+        } else if (st.back().k == CK::Quote) {
+            closeQuote(out, st);
+        } else if (st.back().k == CK::Fence || st.back().k == CK::Indent) {
+            closeFence(out, st);
+        } else {
+            st.pop_back();
+        }
+        if (st.size() >= n) {
+            st.pop_back();
+        }
+    }
     if (!st.empty() && (st.back().k == CK::Ul || st.back().k == CK::Ol)) {
         out += st.back().k == CK::Ul ? "</ul>\n" : "</ol>\n";
         st.pop_back();
@@ -142,12 +170,16 @@ void closeList(std::string& out, std::vector<Frame>& st)
 void closeQuote(std::string& out, std::vector<Frame>& st)
 {
     while (!st.empty() && st.back().k != CK::Quote) {
+        const std::size_t n = st.size();
         if (st.back().k == CK::Item || st.back().k == CK::Ul || st.back().k == CK::Ol) {
             closeList(out, st);
         } else if (st.back().k == CK::Fence || st.back().k == CK::Indent) {
             closeFence(out, st);
         } else {
             closePara(out, st);
+            st.pop_back();
+        }
+        if (st.size() >= n) {
             st.pop_back();
         }
     }
@@ -207,11 +239,18 @@ void syncQuotes(std::string& out, std::vector<Frame>& st, int depth)
 {
     int have = quoteCount(st);
     while (have > depth) {
+        const std::size_t n = st.size();
         closeQuote(out, st);
         have = quoteCount(st);
+        if (st.size() >= n) {
+            break;
+        }
     }
     while (have < depth) {
         closePara(out, st);
+        if (!st.empty() && st.back().k == CK::Item) {
+            out += '\n';
+        }
         out += "<blockquote>\n";
         Frame f;
         f.k = CK::Quote;
@@ -221,11 +260,24 @@ void syncQuotes(std::string& out, std::vector<Frame>& st, int depth)
     }
 }
 
+int innermostQuoteIndex(const std::vector<Frame>& st) noexcept
+{
+    for (int i = static_cast<int>(st.size()) - 1; i >= 0; --i) {
+        const Frame& f = st[static_cast<std::size_t>(i)];
+        if (f.k == CK::Quote && f.markerIndent >= 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 int listDepth(const std::vector<Frame>& st)
 {
     int n = 0;
-    for (const Frame& f : st) {
-        if (f.k == CK::Ul || f.k == CK::Ol) {
+    const int from = innermostQuoteIndex(st);
+    for (int i = from + 1; i < static_cast<int>(st.size()); ++i) {
+        const CK k = st[static_cast<std::size_t>(i)].k;
+        if (k == CK::Ul || k == CK::Ol) {
             ++n;
         }
     }
@@ -235,7 +287,15 @@ int listDepth(const std::vector<Frame>& st)
 void closeListsTo(std::string& out, std::vector<Frame>& st, int depth)
 {
     while (listDepth(st) > depth) {
+        const std::size_t n = st.size();
         closeList(out, st);
+        if (st.size() >= n) {
+            assert(st.size() < n);
+            if (st.empty()) {
+                break;
+            }
+            st.pop_back();
+        }
     }
 }
 
@@ -400,8 +460,9 @@ std::string HtmlRenderer::render(std::string_view doc)
 
         if (line.empty()) {
             closePara(out, st);
-            closeListsTo(out, st, 0);
             finishTable();
+            syncQuotes(out, st, 0);
+            closeListsTo(out, st, 0);
             continue;
         }
 
@@ -411,7 +472,12 @@ std::string HtmlRenderer::render(std::string_view doc)
         std::size_t restI = 0;
         const int indent = countIndent(rest, restI);
 
-        if (lineIsBlank(line)) {
+        if (quoteCount(st) != qdepth) {
+            finishTable();
+        }
+        syncQuotes(out, st, qdepth);
+
+        if (lineIsBlank(rest) || rest.empty()) {
             closePara(out, st);
             if (!st.empty() && st.back().k == CK::Indent) {
                 out += '\n';
@@ -420,11 +486,6 @@ std::string HtmlRenderer::render(std::string_view doc)
             finishTable();
             continue;
         }
-
-        if (quoteCount(st) != qdepth) {
-            finishTable();
-        }
-        syncQuotes(out, st, qdepth);
 
         const std::string_view nextRest = peekSameQuoteRest(next, qdepth);
 
@@ -449,7 +510,8 @@ std::string HtmlRenderer::render(std::string_view doc)
 
         if (!maybeLeaf) {
             int setextLevel = 0;
-            if (isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
+            if (isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)
+                && !matchList(rest, 0).ok) {
                 closePara(out, st);
                 finishTable();
                 out += "<h";
@@ -542,8 +604,13 @@ std::string HtmlRenderer::render(std::string_view doc)
             continue;
         }
 
+        const bool maybeList = lead == '-' || lead == '*' || lead == '+'
+            || (lead >= '0' && lead <= '9');
+        const ListMatch list = maybeList ? matchList(rest, 0) : ListMatch{};
+        const bool listOk = list.ok && (indent < 4 || listDepth(st) > 0);
+
         int setextLevel = 0;
-        if (isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
+        if (!listOk && isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
             closePara(out, st);
             finishTable();
             out += "<h";
@@ -565,13 +632,13 @@ std::string HtmlRenderer::render(std::string_view doc)
             continue;
         }
 
-        const ListMatch list = matchList(rest, 0);
-        if (list.ok && (indent < 4 || listDepth(st) > 0)) {
+        if (listOk) {
             finishTable();
             closePara(out, st);
-            // Determine nesting from marker indent vs existing list content indents.
+            const int quoteAt = innermostQuoteIndex(st);
             int newDepth = 1;
-            for (const Frame& f : st) {
+            for (int i = quoteAt + 1; i < static_cast<int>(st.size()); ++i) {
+                const Frame& f = st[static_cast<std::size_t>(i)];
                 if ((f.k == CK::Ul || f.k == CK::Ol) && list.markerIndent >= f.contentIndent) {
                     ++newDepth;
                 }
@@ -583,6 +650,9 @@ std::string HtmlRenderer::render(std::string_view doc)
                 // Same level: close previous item, maybe switch list type.
                 Frame* innermost = nullptr;
                 for (auto it = st.rbegin(); it != st.rend(); ++it) {
+                    if (it->k == CK::Quote && it->markerIndent >= 0) {
+                        break;
+                    }
                     if (it->k == CK::Ul || it->k == CK::Ol) {
                         innermost = &(*it);
                         break;

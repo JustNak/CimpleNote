@@ -747,8 +747,8 @@ void testScanPoolCapAndListSwitch()
     CHECK(hasKind(deepScan.spans, SpanKind::Link));
     CHECK(static_cast<int>(deepScan.spans.size()) == 7);
 #ifdef NDEBUG
-    CHECK(htmlMs < 250.0);
-    CHECK(scanMs < 250.0);
+    CHECK(htmlMs < 60.0);
+    CHECK(scanMs < 60.0);
 #endif
 
     CHECK_HTML("- a\n1. b", "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>\n");
@@ -764,6 +764,66 @@ void testScanPoolCapAndListSwitch()
     CHECK(switchHtml.find("</ol>\n<li>") == std::string::npos);
 }
 
+void testListQuoteSetextImage()
+{
+    const std::string listQuotePara =
+        "<ul>\n<li>a\n<blockquote>\n<p>b</p>\n</blockquote>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n> b\n", listQuotePara);
+    CHECK(countNeedle(listQuotePara, "<ul>") == countNeedle(listQuotePara, "</ul>"));
+    CHECK(countNeedle(listQuotePara, "<li>") == countNeedle(listQuotePara, "</li>"));
+    CHECK(countNeedle(listQuotePara, "<blockquote>") == countNeedle(listQuotePara, "</blockquote>"));
+
+    const std::string nestedThenQuoteList =
+        "<ul>\n<li>a\n<ul>\n<li>b\n<blockquote>\n<ul>\n<li>c</li>\n</ul>\n</blockquote>\n"
+        "</li>\n</ul>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n  - b\n> - c", nestedThenQuoteList);
+
+    const std::string listQuoteHr =
+        "<ul>\n<li>a\n<blockquote>\n<hr>\n</blockquote>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n> ---\n", listQuoteHr);
+
+    const std::string quoteList =
+        "<ul>\n<li>a\n<blockquote>\n<ul>\n<li>b</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n> - b", quoteList);
+    CHECK(quoteList.find("<blockquote>\n<ul>\n<li>") != std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("- a\n> - b").find("<blockquote>\n<li>") == std::string::npos);
+    CHECK_HTML("- a\n> - b\n> - c",
+               "<ul>\n<li>a\n<blockquote>\n<ul>\n<li>b</li>\n<li>c</li>\n</ul>\n</blockquote>\n"
+               "</li>\n</ul>\n");
+    CHECK_HTML("- a\n>\n> - b", quoteList);
+    CHECK(MarkdownEngine::renderHtml("- a\n> - b\n> - c").find("<blockquote>\n<li>") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("- a\n>\n> - b").find("<blockquote>\n<li>") == std::string::npos);
+
+    CHECK_HTML("- a\n---", "<ul>\n<li>a</li>\n</ul>\n<hr>\n");
+    CHECK_HTML("* a\n---", "<ul>\n<li>a</li>\n</ul>\n<hr>\n");
+    CHECK_HTML("+ a\n---", "<ul>\n<li>a</li>\n</ul>\n<hr>\n");
+    CHECK_HTML("1. a\n---", "<ol>\n<li>a</li>\n</ol>\n<hr>\n");
+    CHECK_HTML("- [ ] a\n---",
+               "<ul>\n<li><input type=\"checkbox\" disabled> a</li>\n</ul>\n<hr>\n");
+    CHECK(MarkdownEngine::renderHtml("- a\n---").find("<h2>") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("1. a\n===").find("<h1>") == std::string::npos);
+    CHECK_HTML("1. a\n===", "<ol>\n<li>a<p>===</p>\n</li>\n</ol>\n");
+    CHECK_HTML("> - a\n> ---", "<blockquote>\n<ul>\n<li>a</li>\n</ul>\n<hr>\n</blockquote>\n");
+    {
+        const ScanResult la = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(hasKind(la.spans, SpanKind::ListMarker));
+        CHECK(!hasKind(la.spans, SpanKind::Heading));
+        const ScanResult hr = MarkdownEngine::scanLine("---", la.outState);
+        CHECK(hasKind(hr.spans, SpanKind::ThematicBreak));
+        CHECK(!hasKind(hr.spans, SpanKind::Heading));
+        const ScanResult oa = MarkdownEngine::scanLine("1. a", BlockState::none());
+        CHECK(hasKind(oa.spans, SpanKind::ListMarker));
+        const ScanResult eq = MarkdownEngine::scanLine("===", oa.outState);
+        CHECK(!hasKind(eq.spans, SpanKind::Heading));
+        CHECK(!hasKind(eq.spans, SpanKind::ThematicBreak));
+    }
+
+    CHECK_HTML("[![alt](https://a)](https://b)", "<p><a href=\"https://b\">alt</a></p>\n");
+    CHECK(MarkdownEngine::renderHtml("[![alt](https://a)](https://b)").find("<a href=\"https://b\"><a")
+          == std::string::npos);
+    CHECK_HTML("![alt](https://a)", "<p><a href=\"https://a\">alt</a></p>\n");
+}
+
 } // namespace
 
 int main()
@@ -775,6 +835,7 @@ int main()
     testPathological();
     testCheckerR1();
     testScanPoolCapAndListSwitch();
+    testListQuoteSetextImage();
     testPerf();
     std::cout << "tst_markdown checks=" << g_checks << " fails=" << g_fails << '\n';
     if (g_fails != 0) {

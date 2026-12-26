@@ -790,7 +790,7 @@ void buildEvents(const ScanData& d, std::vector<Event>& ev)
     }
 }
 
-void scanHtml(std::string& out, std::string_view text, int depth);
+void scanHtml(std::string& out, std::string_view text, int depth, bool inLink);
 
 void flushEvents(std::string& out, const Event* ev, std::size_t nEv, std::size_t& ei, std::uint32_t pos)
 {
@@ -810,7 +810,7 @@ void flushEvents(std::string& out, const std::vector<Event>& ev, std::size_t& ei
     flushEvents(out, ev.data(), ev.size(), ei, pos);
 }
 
-void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int depth)
+void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int depth, bool inLink)
 {
     switch (a.kind) {
     case Atom::Kind::Escape:
@@ -830,6 +830,10 @@ void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int dep
             InlineScanner::appendEscaped(out, text.substr(a.start, a.end - a.start));
             break;
         }
+        if (inLink) {
+            InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
+            break;
+        }
         out += "<a href=\"";
         InlineScanner::appendEscaped(out, href);
         out += "\">";
@@ -840,14 +844,19 @@ void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int dep
     case Atom::Kind::Link:
     case Atom::Kind::Image: {
         const std::string_view href = text.substr(a.hrefStart, a.hrefEnd - a.hrefStart);
+        const std::string_view inner = text.substr(a.innerStart, a.innerEnd - a.innerStart);
         if (!hrefIsSafe(href)) {
             InlineScanner::appendEscaped(out, text.substr(a.start, a.end - a.start));
+            break;
+        }
+        if (inLink && a.kind == Atom::Kind::Image) {
+            InlineScanner::appendEscaped(out, inner);
             break;
         }
         out += "<a href=\"";
         InlineScanner::appendEscaped(out, href);
         out += "\">";
-        scanHtml(out, text.substr(a.innerStart, a.innerEnd - a.innerStart), depth + 1);
+        scanHtml(out, inner, depth + 1, true);
         out += "</a>";
         break;
     }
@@ -856,7 +865,7 @@ void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int dep
     }
 }
 
-void scanHtml(std::string& out, std::string_view text, int depth)
+void scanHtml(std::string& out, std::string_view text, int depth, bool inLink)
 {
     if (depth >= kMaxScanDepth) {
         InlineScanner::appendEscaped(out, text);
@@ -892,7 +901,7 @@ void scanHtml(std::string& out, std::string_view text, int depth)
         if (ai < d.atoms.size() && d.atoms[ai].start == i) {
             const Atom a = d.atoms[ai]; // copy: nested scanHtml reuses a deeper pool, not this atom list
             ++ai;
-            emitOneAtom(out, text, a, depth);
+            emitOneAtom(out, text, a, depth, inLink);
             i = a.end;
             continue;
         }
@@ -952,7 +961,7 @@ void InlineScanner::appendEscaped(std::string& out, std::string_view text)
 
 void InlineScanner::appendHtml(std::string& out, std::string_view text)
 {
-    scanHtml(out, text, 0);
+    scanHtml(out, text, 0, false);
 }
 
 static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::uint32_t base, int depth)
