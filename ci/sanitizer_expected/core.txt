@@ -1,0 +1,2 @@
+src/core/Document.cpp
+tests/tst_core.cpp

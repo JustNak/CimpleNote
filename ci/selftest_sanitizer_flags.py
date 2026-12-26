@@ -87,6 +87,14 @@ def clang_path():
 
 QT = "/opt/qt/6.12.1/gcc_64"
 
+APP_TUS = (
+    "src/app/MainWindow.cpp",
+    "src/app/main.cpp",
+    "tests/tst_smoke.cpp",
+)
+
+APP_PIN_BODY = "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n"
+
 
 def good_tokens(tu, source, binary):
     return checker.compile_argv(tu, source, binary, QT)
@@ -535,19 +543,47 @@ def main():
         def remember(name, path, expected, must_fail, expected_dir=None):
             structural.append((name, path, expected, must_fail, expected_dir))
 
-        tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
-        if pin_errors or tus != [
+        expected_dir = checker.default_expected_dir()
+        tus, pin_errors = checker.load_expected_translation_units(expected_dir)
+        expected_union = [
             "src/app/MainWindow.cpp",
             "src/app/main.cpp",
+            "src/core/Document.cpp",
+            "src/storage/FileLoader.cpp",
+            "src/storage/SafeWrite.cpp",
+            "tests/tst_core.cpp",
             "tests/tst_perf_editor.cpp",
             "tests/tst_perf_startup.cpp",
             "tests/tst_smoke.cpp",
-        ]:
+            "tests/tst_storage.cpp",
+        ]
+        missing_app = [path for path in APP_TUS if path not in tus]
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        missing_files = [
+            path
+            for path in tus
+            if not os.path.isfile(os.path.join(repo_root, path.replace("/", os.sep)))
+        ]
+        if pin_errors or tus != expected_union or missing_app or missing_files:
             failures.append(
-                "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
+                "default expected TU union\n  "
+                + repr(tus)
+                + " "
+                + repr(pin_errors)
+                + " missing_app="
+                + repr(missing_app)
+                + " missing_files="
+                + repr(missing_files)
             )
         else:
             print("CONTROL expected-tu-union | " + repr(tus), flush=True)
+            print(
+                "CONTROL expected-tu-paths-exist | "
+                + expected_dir
+                + " | "
+                + str(len(tus)),
+                flush=True,
+            )
 
         missing_db = os.path.join(directory, "missing.json")
         remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
@@ -1290,16 +1326,22 @@ def main():
 
     if args.compile_commands:
         code, actual, stderr = run_checker(args.compile_commands, args.workspace)
-        expected = [
-            *_gate_rows("src/app/MainWindow.cpp", []),
-            *_gate_rows("src/app/main.cpp", []),
-            *_gate_rows("tests/tst_perf_editor.cpp", []),
-            *_gate_rows("tests/tst_perf_startup.cpp", []),
-            *_gate_rows("tests/tst_smoke.cpp", []),
-            "PASS link cimplenote_window allowlist",
-            "PASS link CimpleNote allowlist",
-            "PASS link tst_smoke allowlist",
-        ]
+        real_tus, real_pin_errors = checker.load_expected_translation_units(
+            checker.default_expected_dir()
+        )
+        expected = []
+        if real_pin_errors:
+            expected = list(real_pin_errors)
+        else:
+            for path in real_tus:
+                expected.extend(_gate_rows(path, []))
+            expected.extend(
+                [
+                    "PASS link cimplenote_window allowlist",
+                    "PASS link CimpleNote allowlist",
+                    "PASS link tst_smoke allowlist",
+                ]
+            )
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)
         else:
