@@ -175,15 +175,35 @@ def reorder_recover(tokens):
     return rewritten
 
 
-def run_checker(db_path, workspace, env=None):
+def run_checker(db_path, workspace, env=None, expected_dir=None):
+    cmd = [sys.executable, CHECKER, db_path, "--workspace", workspace]
+    if expected_dir is not None:
+        cmd.extend(["--expected-dir", expected_dir])
     proc = subprocess.run(
-        [sys.executable, CHECKER, db_path, "--workspace", workspace],
+        cmd,
         check=False,
         capture_output=True,
         text=True,
         env=env,
     )
     return proc.returncode, proc.stdout.splitlines(), proc.stderr
+
+
+def unpack_case(item):
+    if len(item) == 5:
+        return item
+    return (*item, None)
+
+
+def write_expected_dir(directory, files):
+    os.makedirs(directory, exist_ok=True)
+    paths = {}
+    for name, body in files.items():
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(body)
+        paths[name] = path
+    return directory, paths
 
 
 def write_db(directory, name, entries):
@@ -457,8 +477,20 @@ def main():
 
         structural = []
 
-        def remember(name, path, expected, must_fail):
-            structural.append((name, path, expected, must_fail))
+        def remember(name, path, expected, must_fail, expected_dir=None):
+            structural.append((name, path, expected, must_fail, expected_dir))
+
+        tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
+        if pin_errors or tus != [
+            "src/app/MainWindow.cpp",
+            "src/app/main.cpp",
+            "tests/tst_smoke.cpp",
+        ]:
+            failures.append(
+                "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
+            )
+        else:
+            print("CONTROL expected-tu-union | " + repr(tus), flush=True)
 
         missing_db = os.path.join(directory, "missing.json")
         remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
@@ -474,8 +506,124 @@ def main():
         empty_db = write_db(directory, "empty", [])
         remember("empty-database", empty_db, ["FAIL empty compile database"], True)
 
-        for name, path, expected, must_fail in structural:
-            code, actual, stderr = run_checker(path, workspace)
+        missing_pins = os.path.join(directory, "no-such-expected-dir")
+        remember(
+            "missing-expected-dir",
+            missing_db,
+            ["FAIL missing expected translation unit directory " + missing_pins],
+            True,
+            missing_pins,
+        )
+        empty_pin_dir = os.path.join(directory, "empty-expected-dir")
+        os.makedirs(empty_pin_dir, exist_ok=True)
+        remember(
+            "empty-expected-dir",
+            missing_db,
+            ["FAIL no expected translation unit files in " + empty_pin_dir],
+            True,
+            empty_pin_dir,
+        )
+        file_as_dir = os.path.join(directory, "expected-dir-is-file")
+        with open(file_as_dir, "w", encoding="utf-8") as handle:
+            handle.write("not a directory\n")
+        remember(
+            "expected-dir-is-file",
+            missing_db,
+            ["FAIL expected translation unit directory is not a directory " + file_as_dir],
+            True,
+            file_as_dir,
+        )
+        empty_file_dir, empty_file_paths = write_expected_dir(
+            os.path.join(directory, "empty-pin-file"),
+            {"app.txt": ""},
+        )
+        remember(
+            "empty-pin-file",
+            missing_db,
+            ["FAIL empty expected translation unit file " + empty_file_paths["app.txt"]],
+            True,
+            empty_file_dir,
+        )
+        comment_only_dir, comment_only_paths = write_expected_dir(
+            os.path.join(directory, "comment-only-pin-file"),
+            {"app.txt": "# no translation units\n"},
+        )
+        remember(
+            "comment-only-pin-file",
+            missing_db,
+            ["FAIL empty expected translation unit file " + comment_only_paths["app.txt"]],
+            True,
+            comment_only_dir,
+        )
+        blank_pin_dir, blank_pin_paths = write_expected_dir(
+            os.path.join(directory, "blank-pin-line"),
+            {"app.txt": "src/app/main.cpp\n\nsrc/app/MainWindow.cpp\n"},
+        )
+        remember(
+            "blank-pin-line",
+            missing_db,
+            ["FAIL blank expected translation unit line " + blank_pin_paths["app.txt"]],
+            True,
+            blank_pin_dir,
+        )
+        dup_across_dir, dup_across_paths = write_expected_dir(
+            os.path.join(directory, "dup-across-pin-files"),
+            {
+                "a.txt": "src/app/main.cpp\n",
+                "b.txt": "src/app/main.cpp\n",
+            },
+        )
+        remember(
+            "duplicate-tu-across-pin-files",
+            missing_db,
+            [
+                "FAIL duplicate expected translation unit src/app/main.cpp in "
+                + dup_across_paths["b.txt"]
+            ],
+            True,
+            dup_across_dir,
+        )
+        dup_within_dir, dup_within_paths = write_expected_dir(
+            os.path.join(directory, "dup-within-pin-file"),
+            {"app.txt": "src/app/main.cpp\nsrc/app/main.cpp\n"},
+        )
+        remember(
+            "duplicate-tu-within-pin-file",
+            missing_db,
+            [
+                "FAIL duplicate expected translation unit src/app/main.cpp in "
+                + dup_within_paths["app.txt"]
+            ],
+            True,
+            dup_within_dir,
+        )
+        utf_dir = os.path.join(directory, "non-utf8-pin-file")
+        os.makedirs(utf_dir, exist_ok=True)
+        utf_path = os.path.join(utf_dir, "app.txt")
+        with open(utf_path, "wb") as handle:
+            handle.write(b"\xff\xfe src/app/main.cpp\n")
+        remember(
+            "non-utf8-pin-file",
+            missing_db,
+            ["FAIL expected translation unit file is not valid UTF-8 " + utf_path],
+            True,
+            utf_dir,
+        )
+        malformed_dir, malformed_paths = write_expected_dir(
+            os.path.join(directory, "malformed-pin-line"),
+            {"app.txt": "src/app/main.cpp extra\n"},
+        )
+        remember(
+            "malformed-pin-line",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + malformed_paths["app.txt"]],
+            True,
+            malformed_dir,
+        )
+
+        for item in structural:
+            name, path, expected, must_fail, expected_dir = unpack_case(item)
+            code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
             else:
@@ -720,10 +868,44 @@ def main():
             True,
         ))
 
+        union_dir, _ = write_expected_dir(
+            os.path.join(directory, "split-pin-union"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\n",
+                "tests.txt": "tests/tst_smoke.cpp\n",
+            },
+        )
+        union_tus, union_errors = checker.load_expected_translation_units(union_dir)
+        if union_errors or union_tus != [
+            "src/app/MainWindow.cpp",
+            "src/app/main.cpp",
+            "tests/tst_smoke.cpp",
+        ]:
+            failures.append(
+                "split-pin-union load\n  " + repr(union_tus) + " " + repr(union_errors)
+            )
+        else:
+            print("CONTROL split-pin-union | " + repr(union_tus), flush=True)
+        union_db = write_db(
+            directory,
+            "split-pin-union",
+            database(workspace, binary, good_tokens(TU, workspace, binary)),
+        )
+        fixtures.append((
+            "split-pin-union",
+            union_db,
+            framed([]),
+            False,
+            union_dir,
+        ))
+
         killed = 0
         mutants = []
-        for name, path, expected, must_fail in fixtures:
-            code, actual, stderr = run_checker(path, workspace)
+        for item in fixtures:
+            name, path, expected, must_fail, expected_dir = unpack_case(item)
+            code, actual, stderr = run_checker(
+                path, workspace, expected_dir=expected_dir
+            )
             if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
                 failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
                 continue
@@ -746,8 +928,11 @@ def main():
             env["CIMPLENOTE_DISABLE_CHECKS"] = check_name
             noticed = False
             still = 0
-            for name, path, expected, must_fail in fixtures:
-                code, actual, stderr = run_checker(path, workspace, env)
+            for item in fixtures:
+                name, path, expected, must_fail, expected_dir = unpack_case(item)
+                code, actual, stderr = run_checker(
+                    path, workspace, env, expected_dir=expected_dir
+                )
                 if must_fail and code != 0:
                     still += 1
                 if actual != expected or stderr or (must_fail and code == 0) or ((not must_fail) and code != 0):

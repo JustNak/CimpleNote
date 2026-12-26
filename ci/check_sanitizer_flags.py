@@ -61,16 +61,93 @@ import argparse
 import difflib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 
-EXPECTED = [
-    "src/app/MainWindow.cpp",
-    "src/app/main.cpp",
-    "tests/tst_smoke.cpp",
-]
+# Expected TUs are the sorted union of *.txt files in --expected-dir
+# (default: ci/sanitizer_expected next to this script). On main that
+# union is src/app/MainWindow.cpp, src/app/main.cpp, tests/tst_smoke.cpp.
+
+_TU_LINE = re.compile(r"^[A-Za-z0-9_./+-]+$")
+
+
+def default_expected_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "sanitizer_expected")
+
+
+def load_expected_translation_units(directory):
+    """Load the expected TU set as the union of *.txt files.
+
+    Returns (sorted_paths, error_lines). A non-empty error list means fail
+    closed: the directory is missing, not a directory, has no *.txt files,
+    a file is empty or not UTF-8, a line is blank or malformed, or a TU is
+    duplicated within or across files.
+    """
+    errors = []
+    if not os.path.exists(directory):
+        return [], ["FAIL missing expected translation unit directory " + directory]
+    if not os.path.isdir(directory):
+        return [], [
+            "FAIL expected translation unit directory is not a directory " + directory
+        ]
+    try:
+        names = sorted(
+            name
+            for name in os.listdir(directory)
+            if name.endswith(".txt") and os.path.isfile(os.path.join(directory, name))
+        )
+    except OSError:
+        return [], ["FAIL missing expected translation unit directory " + directory]
+    if not names:
+        return [], ["FAIL no expected translation unit files in " + directory]
+
+    seen = {}
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            with open(path, encoding="utf-8", errors="strict") as handle:
+                raw = handle.read()
+        except UnicodeDecodeError:
+            errors.append("FAIL expected translation unit file is not valid UTF-8 " + path)
+            continue
+        except OSError:
+            errors.append("FAIL missing expected translation unit file " + path)
+            continue
+        file_errors_before = len(errors)
+        tus_in_file = 0
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if stripped == "":
+                errors.append("FAIL blank expected translation unit line " + path)
+                continue
+            if stripped.startswith("#"):
+                continue
+            if line != stripped:
+                errors.append("FAIL malformed expected translation unit line " + path)
+                continue
+            parts = stripped.split("/")
+            if (
+                not _TU_LINE.fullmatch(stripped)
+                or stripped.startswith("/")
+                or ".." in parts
+            ):
+                errors.append("FAIL malformed expected translation unit line " + path)
+                continue
+            if stripped in seen:
+                errors.append(
+                    "FAIL duplicate expected translation unit " + stripped + " in " + path
+                )
+                continue
+            seen[stripped] = path
+            tus_in_file += 1
+        if tus_in_file == 0 and len(errors) == file_errors_before:
+            errors.append("FAIL empty expected translation unit file " + path)
+    if errors:
+        return [], errors
+    return sorted(seen.keys()), []
 
 # g++ -print-file-name=libstdc++.so on the sanitizer image (Ubuntu 24.04, gcc 13).
 GCC_INSTALL_DIR = "/usr/lib/gcc/x86_64-linux-gnu/13"
@@ -895,7 +972,15 @@ def is_project_translation_unit(relative):
     return relative.endswith(SOURCE_SUFFIXES)
 
 
-def check(db_path, workspace):
+def check(db_path, workspace, expected_dir=None):
+    if expected_dir is None:
+        expected_dir = default_expected_dir()
+    expected, pin_errors = load_expected_translation_units(expected_dir)
+    if pin_errors:
+        for line in pin_errors:
+            print(line, flush=True)
+        return 1
+
     workspace = os.path.abspath(workspace)
     binary = os.path.dirname(os.path.abspath(db_path))
     if not os.path.isfile(db_path):
@@ -913,7 +998,7 @@ def check(db_path, workspace):
         print("FAIL empty compile database", flush=True)
         return 1
 
-    by_file = {path: [] for path in EXPECTED}
+    by_file = {path: [] for path in expected}
     matched = 0
     unexpected = []
     seen_unexpected = set()
@@ -940,7 +1025,7 @@ def check(db_path, workspace):
     if matched == 0:
         print("FAIL no translation units matched", flush=True)
         failed = True
-    for path in EXPECTED:
+    for path in expected:
         entries = by_file[path]
         if not entries:
             print("FAIL " + path + " missing from compile database", flush=True)
@@ -985,8 +1070,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("db_path")
     parser.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", os.getcwd()))
+    parser.add_argument("--expected-dir", default=default_expected_dir())
     args = parser.parse_args()
-    return check(args.db_path, args.workspace)
+    return check(args.db_path, args.workspace, args.expected_dir)
 
 
 if __name__ == "__main__":

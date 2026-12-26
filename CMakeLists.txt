@@ -18,9 +18,12 @@ if(NOT CIMPLENOTE_QT_CORE_TYPE STREQUAL "SHARED_LIBRARY")
         "Qt must be linked dynamically (Qt6::Core type is ${CIMPLENOTE_QT_CORE_TYPE})")
 endif()
 
+include(cmake/Modules.cmake)
+
 include(CTest)
 
 add_subdirectory(src/app)
+cimplenote_link_modules(CimpleNote)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
