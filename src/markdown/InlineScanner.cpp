@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstring>
 #include <utility>
@@ -261,10 +262,52 @@ std::size_t parseUrl(std::string_view s, std::size_t i, std::size_t& hrefLo, std
     return i + 1;
 }
 
-void hideTaken(std::vector<char>& taken, std::size_t lo, std::size_t hi) noexcept
+std::uint32_t findUnmarked(std::vector<char>& taken, std::vector<std::uint32_t>& skip, std::uint32_t i) noexcept
 {
-    if (hi > lo && hi <= taken.size()) {
-        std::memset(taken.data() + lo, 1, hi - lo);
+    const std::uint32_t n = u32(taken.size());
+    std::uint32_t j = i;
+    while (j < n && taken[j] != 0) {
+        std::uint32_t n2 = skip[j];
+        if (n2 <= j) {
+            n2 = j + 1;
+        }
+        j = n2;
+    }
+    while (i < j) {
+        std::uint32_t n2 = skip[i];
+        if (n2 <= i) {
+            n2 = i + 1;
+        }
+        skip[i] = j;
+        i = n2;
+    }
+    return j;
+}
+
+void hideTaken(std::vector<char>& taken, std::vector<std::uint32_t>& skip, std::size_t lo, std::size_t hi) noexcept
+{
+    const std::size_t n = taken.size();
+    if (lo >= hi || lo >= n) {
+        return;
+    }
+    if (hi > n) {
+        hi = n;
+    }
+    std::uint32_t i = findUnmarked(taken, skip, u32(lo));
+    while (i < hi) {
+        std::uint32_t j = i + 1;
+        while (j < hi && taken[j] == 0) {
+            ++j;
+        }
+        std::memset(taken.data() + i, 1, static_cast<std::size_t>(j - i));
+        const std::uint32_t dest = j >= hi ? u32(hi) : findUnmarked(taken, skip, j);
+        for (std::uint32_t k = i; k < j; ++k) {
+            skip[k] = dest > k ? dest : k + 1;
+        }
+        if (dest <= i) {
+            break;
+        }
+        i = dest;
     }
 }
 
@@ -297,7 +340,8 @@ void collectTicks(std::string_view s, std::vector<TickRun>& ticks, const std::ve
 }
 
 void matchCodeAtoms(std::string_view s, const std::vector<TickRun>& runs, std::vector<Atom>& atoms,
-                    std::vector<char>& taken, std::vector<int>& nextSame, std::vector<int>& nextOf)
+                    std::vector<char>& taken, std::vector<std::uint32_t>& skip, std::vector<int>& nextSame,
+                    std::vector<int>& nextOf)
 {
     const int rc = static_cast<int>(runs.size());
     int maxLen = 0;
@@ -334,7 +378,7 @@ void matchCodeAtoms(std::string_view s, const std::vector<TickRun>& runs, std::v
                     --a.innerEnd;
                 }
                 atoms.push_back(a);
-                hideTaken(taken, a.start, a.end);
+                hideTaken(taken, skip, a.start, a.end);
                 break;
             }
             nxt = nextSame[static_cast<std::size_t>(nxt)];
@@ -343,7 +387,8 @@ void matchCodeAtoms(std::string_view s, const std::vector<TickRun>& runs, std::v
 }
 
 void collectOtherAtoms(std::string_view s, std::vector<Atom>& atoms, std::vector<char>& taken,
-                       std::vector<std::uint32_t>& brPos, std::vector<char>& brImg)
+                       std::vector<std::uint32_t>& skip, std::vector<std::uint32_t>& brPos,
+                       std::vector<char>& brImg)
 {
     const std::size_t n = s.size();
     brPos.clear();
@@ -411,7 +456,7 @@ void collectOtherAtoms(std::string_view s, std::vector<Atom>& atoms, std::vector
                 a.hrefStart = a.innerStart;
                 a.hrefEnd = a.innerEnd;
                 atoms.push_back(a);
-                hideTaken(taken, i, j + 1);
+                hideTaken(taken, skip, i, j + 1);
                 i = j + 1;
                 continue;
             }
@@ -448,8 +493,11 @@ void collectOtherAtoms(std::string_view s, std::vector<Atom>& atoms, std::vector
                     a.innerEnd = u32(i);
                     a.hrefStart = u32(hrefLo);
                     a.hrefEnd = u32(hrefHi);
+                    hideTaken(taken, skip, openAt, after);
+                    while (!atoms.empty() && atoms.back().start >= openAt && atoms.back().end <= after) {
+                        atoms.pop_back();
+                    }
                     atoms.push_back(a);
-                    hideTaken(taken, openAt, after);
                     while (!brPos.empty() && brPos.back() >= openAt) {
                         brPos.pop_back();
                         brImg.pop_back();
@@ -605,6 +653,7 @@ struct ScanData {
     std::vector<Delim> delims;
     std::vector<Pair> pairs;
     std::vector<char> taken;
+    std::vector<std::uint32_t> skip;
     std::vector<Event> events;
     std::vector<int> work;
     std::vector<int> nextOf;
@@ -636,6 +685,11 @@ constexpr int kMaxScanDepth = 7;
 ScanData& scanPool(int depth)
 {
     thread_local ScanData pool[kScanPoolSize];
+    thread_local ScanData overflow;
+    if (depth < 0 || depth >= kMaxScanDepth) {
+        assert(depth >= 0 && depth < kMaxScanDepth);
+        return overflow;
+    }
     return pool[depth];
 }
 
@@ -643,15 +697,16 @@ void prepare(std::string_view s, ScanData& d)
 {
     const std::size_t n = s.size();
     d.taken.assign(n, 0);
+    d.skip.assign(n + 1, 0);
     d.atoms.clear();
     d.delims.clear();
     d.pairs.clear();
     d.events.clear();
     collectTicks(s, d.ticks, d.taken);
     if (!d.ticks.empty()) {
-        matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.work, d.nextOf);
+        matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.skip, d.work, d.nextOf);
     }
-    collectOtherAtoms(s, d.atoms, d.taken, d.brPos, d.brImg);
+    collectOtherAtoms(s, d.atoms, d.taken, d.skip, d.brPos, d.brImg);
     collectDelims(s, d.taken, d.delims);
     if (!d.delims.empty()) {
         matchEmphasis(d.delims, d.pairs, d.work);
@@ -918,7 +973,9 @@ static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::ui
     }
     std::uint32_t skipTo = 0;
     for (const Atom& a : atoms) {
-        const bool nested = a.start < skipTo;
+        if (a.start < skipTo) {
+            continue;
+        }
         switch (a.kind) {
         case Atom::Kind::Escape:
             pushSpan(out, base, a.start, a.end, SpanKind::Escape);
@@ -934,14 +991,14 @@ static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::ui
             break;
         case Atom::Kind::Link:
             pushSpan(out, base, a.start, a.end, SpanKind::Link);
-            if (!nested && a.innerEnd > a.innerStart) {
+            if (a.innerEnd > a.innerStart) {
                 appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
                               base + a.innerStart, depth + 1);
             }
             break;
         case Atom::Kind::Image:
             pushSpan(out, base, a.start, a.end, SpanKind::Image);
-            if (!nested && a.innerEnd > a.innerStart) {
+            if (a.innerEnd > a.innerStart) {
                 appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
                               base + a.innerStart, depth + 1);
             }
@@ -949,7 +1006,7 @@ static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::ui
         case Atom::Kind::None:
             break;
         }
-        if (!nested && a.end > skipTo) {
+        if (a.end > skipTo) {
             skipTo = a.end;
         }
     }

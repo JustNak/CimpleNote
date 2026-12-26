@@ -720,21 +720,36 @@ void testScanPoolCapAndListSwitch()
     }
 
     std::string deep;
-    deep.reserve(50000 * 5 + 8);
-    for (int i = 0; i < 50000; ++i) {
+    deep.reserve(100000 * 5 + 8);
+    for (int i = 0; i < 100000; ++i) {
         deep.push_back('[');
     }
     deep.push_back('x');
-    for (int i = 0; i < 50000; ++i) {
+    for (int i = 0; i < 100000; ++i) {
         deep += "](a)";
     }
+    const auto tHtml0 = std::chrono::steady_clock::now();
     const std::string deepHtml = MarkdownEngine::renderHtml(deep);
+    const auto tHtml1 = std::chrono::steady_clock::now();
+    const auto tScan0 = std::chrono::steady_clock::now();
     const ScanResult deepScan = MarkdownEngine::scanLine(deep, BlockState::none());
+    const auto tScan1 = std::chrono::steady_clock::now();
+    const double htmlMs = std::chrono::duration<double, std::milli>(tHtml1 - tHtml0).count();
+    const double scanMs = std::chrono::duration<double, std::milli>(tScan1 - tScan0).count();
+    std::cout << "PATHOL 100k-nested-links renderHtml: " << htmlMs << " ms html_bytes=" << deepHtml.size()
+              << '\n';
+    std::cout << "PATHOL 100k-nested-links scanLine: " << scanMs << " ms spans=" << deepScan.spans.size()
+              << '\n';
     CHECK(!deepHtml.empty());
     CHECK(deepHtml.find('x') != std::string::npos);
     CHECK(countNeedle(deepHtml, "<a href=\"a\">") == countNeedle(deepHtml, "</a>"));
     CHECK(countNeedle(deepHtml, "<a href=\"a\">") == 7);
     CHECK(hasKind(deepScan.spans, SpanKind::Link));
+    CHECK(static_cast<int>(deepScan.spans.size()) == 7);
+#ifdef NDEBUG
+    CHECK(htmlMs < 250.0);
+    CHECK(scanMs < 250.0);
+#endif
 
     CHECK_HTML("- a\n1. b", "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>\n");
     CHECK_HTML("1. a\n- b", "<ol>\n<li>a</li>\n</ol>\n<ul>\n<li>b</li>\n</ul>\n");
