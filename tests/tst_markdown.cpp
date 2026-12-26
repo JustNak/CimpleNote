@@ -378,6 +378,19 @@ bool hasKind(const std::vector<Span>& spans, SpanKind kind)
     return false;
 }
 
+void expectListState(const char* file, int line, const ScanResult& r, int depth, int ci)
+{
+    ++g_checks;
+    if (r.outState.listDepth() != depth || r.outState.contentIndent() != ci) {
+        failAt(file, line,
+               "listDepth/contentIndent got " + std::to_string(r.outState.listDepth()) + "/"
+                   + std::to_string(r.outState.contentIndent()) + " want " + std::to_string(depth) + "/"
+                   + std::to_string(ci));
+    }
+}
+
+#define CHECK_LIST_STATE(r, depth, ci) expectListState(__FILE__, __LINE__, r, depth, ci)
+
 void testCheckerR1()
 {
     // 1. Dangerous URL schemes: no live href.
@@ -994,6 +1007,7 @@ void testListQuoteSetextImage()
         const ScanResult h = MarkdownEngine::scanLine("  # h", b.outState);
         CHECK(hasKind(h.spans, SpanKind::Heading));
         CHECK(h.outState.listDepth() == 1);
+        CHECK(h.outState.contentIndent() == 2);
         const ScanResult code = MarkdownEngine::scanLine("    code", h.outState);
         CHECK(!hasKind(code.spans, SpanKind::CodeBlock));
         CHECK(code.outState.kind() != BlockState::Kind::IndentedCode);
@@ -1092,6 +1106,66 @@ void testListQuoteSetextImage()
         CHECK(hasKind(b.spans, SpanKind::ListMarker));
         CHECK(b.outState.listDepth() == 1);
     }
+
+    CHECK_HTML("- a\n  - b\n    - c\n  # h\n  - d",
+               "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n\n"
+               "<h1>h</h1>\n\n<ul>\n<li>d</li>\n</ul>\n</li>\n</ul>\n");
+    {
+        ScanResult s = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("  - b", s.outState);
+        CHECK_LIST_STATE(s, 2, 4);
+        s = MarkdownEngine::scanLine("    - c", s.outState);
+        CHECK_LIST_STATE(s, 3, 6);
+        s = MarkdownEngine::scanLine("  # h", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::Heading));
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("  - d", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::ListMarker));
+        CHECK_LIST_STATE(s, 2, 4);
+    }
+
+    CHECK_HTML("- a\n  - b\n    - c\n      - d\n  # h",
+               "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c\n<ul>\n<li>d</li>\n</ul>\n</li>\n"
+               "</ul>\n</li>\n</ul>\n\n<h1>h</h1>\n</li>\n</ul>\n");
+    {
+        ScanResult s = MarkdownEngine::scanLine("- a", BlockState::none());
+        s = MarkdownEngine::scanLine("  - b", s.outState);
+        s = MarkdownEngine::scanLine("    - c", s.outState);
+        s = MarkdownEngine::scanLine("      - d", s.outState);
+        CHECK_LIST_STATE(s, 4, 8);
+        const ScanResult nested = s;
+        s = MarkdownEngine::scanLine("  # h", nested.outState);
+        CHECK(hasKind(s.spans, SpanKind::Heading));
+        CHECK_LIST_STATE(s, 1, 2);
+        // ATX allows indent 0..3; indent 4 is a fence opener and pops to
+        // depth 2 / ci 4 (the remaining 2-space nested list).
+        s = MarkdownEngine::scanLine("    ```", nested.outState);
+        CHECK(hasKind(s.spans, SpanKind::CodeBlock));
+        CHECK_LIST_STATE(s, 2, 4);
+    }
+
+    {
+        ScanResult s = MarkdownEngine::scanLine("- a", BlockState::none());
+        s = MarkdownEngine::scanLine("# h", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::Heading));
+        CHECK_LIST_STATE(s, 0, 0);
+    }
+
+    CHECK_HTML("> - a\n>   - b\n>     - c\n>   # h",
+               "<blockquote>\n<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n"
+               "</ul>\n\n<h1>h</h1>\n</li>\n</ul>\n</blockquote>\n");
+    {
+        ScanResult s = MarkdownEngine::scanLine("> - a", BlockState::none());
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine(">   - b", s.outState);
+        CHECK_LIST_STATE(s, 2, 4);
+        s = MarkdownEngine::scanLine(">     - c", s.outState);
+        CHECK_LIST_STATE(s, 3, 6);
+        s = MarkdownEngine::scanLine(">   # h", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::Heading));
+        CHECK_LIST_STATE(s, 1, 2);
+    }
 }
 
 void testTableColCap()
@@ -1153,8 +1227,9 @@ void testTableColCap()
     CHECK(!sd257.outState.inTable());
 
     const std::string escMd = "| a \\| b | c |\n| --- | --- |\n| 1 | 2 |\n";
-    const std::string escHtml = MarkdownEngine::renderHtml(escMd);
-    CHECK(escHtml.find("<table>") != std::string::npos);
+    CHECK_HTML(escMd, "<table>\n<thead>\n<tr>\n<th>a | b</th>\n<th>c</th>\n</tr>\n"
+                     "</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n"
+                     "</tbody>\n</table>\n");
     const ScanResult escH = MarkdownEngine::scanLine("| a \\| b | c |", BlockState::none());
     CHECK(escH.outState.tableCandidate());
     CHECK(escH.outState.tableHeaderCols() == 2);

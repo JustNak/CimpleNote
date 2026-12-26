@@ -11,27 +11,27 @@ std::uint64_t g_scans = 0;
 
 void applyListInterrupt(BlockState& st, int indent) noexcept
 {
-    if (st.listDepth() <= 0 || !indentClosesList(indent, st.contentIndent())) {
+    int depth = st.listDepth();
+    int ci = st.contentIndent();
+    if (depth <= 0) {
         return;
     }
-    if (indent < 2 || st.listDepth() <= 1) {
+    // Homogeneous 2-space nested lists: each level's contentIndent is +2.
+    // Loop until the remaining innermost ci no longer strictly exceeds indent,
+    // matching HtmlRenderer::closeListsBeyondIndent on a full ancestor stack.
+    while (depth > 0 && ci > indent) {
+        --depth;
+        ci -= 2;
+        if (ci < 0) {
+            ci = 0;
+        }
+    }
+    if (depth <= 0) {
         st.setListDepth(0);
         st.setContentIndent(0);
         return;
     }
-    const int newDepth = st.listDepth() - 1;
-    st.setListDepth(newDepth < 1 ? 1 : newDepth);
-    if (st.listDepth() <= 1) {
-        st.setContentIndent(2);
-        return;
-    }
-    int ci = st.contentIndent() - 2;
-    if (ci < 2) {
-        ci = 2;
-    }
-    if (indent < ci) {
-        ci = indent;
-    }
+    st.setListDepth(depth);
     st.setContentIndent(ci);
 }
 
