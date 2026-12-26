@@ -9,15 +9,18 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeySequence>
+#include <QLabel>
 #include <QLayoutItem>
 #include <QListWidget>
 #include <QMargins>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QRegion>
 #include <QScopeGuard>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -27,6 +30,11 @@
 #include <QStatusBar>
 #include <QToolButton>
 #include <QWidget>
+
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -63,6 +71,41 @@ void clickBox(QMessageBox::StandardButton button, const QString &title)
 #ifndef Q_OS_MACOS
     QCOMPARE(box->windowTitle(), QStringLiteral("CimpleNote"));
 #endif
+}
+
+void clickWarning()
+{
+    QWidget *modal = QApplication::activeModalWidget();
+    auto *box = qobject_cast<QMessageBox *>(modal);
+    QAbstractButton *target = box != nullptr ? box->button(QMessageBox::Ok) : nullptr;
+    const auto dismiss = qScopeGuard([box, target, modal]() {
+        if (target != nullptr) {
+            QTest::mouseClick(target, Qt::LeftButton);
+            return;
+        }
+        if (box != nullptr) {
+            box->reject();
+            return;
+        }
+        if (modal != nullptr) {
+            modal->close();
+        }
+    });
+    QVERIFY2(box != nullptr, "FAIL expected a save-failure warning");
+    QVERIFY2(target != nullptr, "FAIL expected an Ok button on the save-failure warning");
+#ifndef Q_OS_MACOS
+    QCOMPARE(box->windowTitle(), QStringLiteral("CimpleNote"));
+#endif
+}
+
+QString sidebarShortcutText(QWidget &window, const QString &rowName)
+{
+    auto *row = window.findChild<QWidget *>(rowName);
+    if (row == nullptr) {
+        return {};
+    }
+    auto *hint = row->findChild<QLabel *>(QStringLiteral("sidebarShortcut"));
+    return hint != nullptr ? hint->text() : QString();
 }
 
 QByteArray sha256(const QByteArray &bytes)
@@ -131,6 +174,13 @@ private slots:
     void tabReorderKeepsStack();
     void tabCycleWraps();
     void grabLightAndDark();
+    void windowCloseDiscardThenCancel();
+    void closeInactiveTabKeepsStack();
+    void ctrlWAndCtrlQ();
+    void duplicateOpenSwitches();
+    void linuxDesktopChrome();
+    void saveWriteFailure();
+    void mouseClickSwitchesTab();
 };
 
 void ShellTest::initTestCase()
@@ -222,10 +272,20 @@ void ShellTest::chromeAndMenu()
     QVERIFY(actions.at(4)->isSeparator());
     QCOMPARE(actions.at(5), closeTabAction);
     QCOMPARE(closeTabAction->text(), QStringLiteral("Close tab"));
-    QCOMPARE(closeTabAction->shortcut(), QKeySequence::Close);
+    const QKeySequence closeKey(Qt::CTRL | Qt::Key_W);
+    const QKeySequence quitKey(Qt::CTRL | Qt::Key_Q);
+    QCOMPARE(closeTabAction->shortcut(), closeKey);
+    QVERIFY(closeTabAction->shortcuts().contains(closeKey));
+    for (const QKeySequence &seq : QKeySequence::keyBindings(QKeySequence::Close)) {
+        QVERIFY(closeTabAction->shortcuts().contains(seq));
+    }
     QCOMPARE(actions.at(6), quitAction);
     QCOMPARE(quitAction->text(), QStringLiteral("Quit"));
-    QCOMPARE(quitAction->shortcut(), QKeySequence::Quit);
+    QCOMPARE(quitAction->shortcut(), quitKey);
+    QVERIFY(quitAction->shortcuts().contains(quitKey));
+    for (const QKeySequence &seq : QKeySequence::keyBindings(QKeySequence::Quit)) {
+        QVERIFY(quitAction->shortcuts().contains(seq));
+    }
 
     auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
@@ -573,8 +633,10 @@ void ShellTest::grabLightAndDark()
 
     auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
     auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
     QVERIFY(menuButton != nullptr);
     QVERIFY(sidebar != nullptr);
+    QVERIFY(titleRow != nullptr);
     QVERIFY(!sidebar->isVisible());
 
     Theme::apply(Qt::ColorScheme::Light);
@@ -599,6 +661,401 @@ void ShellTest::grabLightAndDark()
     QTest::mouseMove(active, QPoint(24, 40));
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_sidebar_dark.png"));
+
+    QCOMPARE(titleRow->palette().color(QPalette::Base),
+             Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Base));
+    QCOMPARE(tabBar->palette().color(QPalette::Base),
+             Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Base));
+    QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
+             Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::AlternateBase));
+    QCOMPARE(active->palette().color(QPalette::Text),
+             Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Text));
+
+    Theme::apply(Qt::ColorScheme::Light);
+    QCoreApplication::processEvents();
+    QCOMPARE(titleRow->palette().color(QPalette::Base),
+             Theme::paletteFor(Qt::ColorScheme::Light).color(QPalette::Base));
+    QCOMPARE(tabBar->palette().color(QPalette::Base),
+             Theme::paletteFor(Qt::ColorScheme::Light).color(QPalette::Base));
+    QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
+             Theme::paletteFor(Qt::ColorScheme::Light).color(QPalette::AlternateBase));
+    QCOMPARE(active->palette().color(QPalette::Text),
+             Theme::paletteFor(Qt::ColorScheme::Light).color(QPalette::Text));
+}
+
+void ShellTest::windowCloseDiscardThenCancel()
+{
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *saveAction = window.findChild<QAction *>(QStringLiteral("saveAction"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(saveAction != nullptr);
+    QVERIFY(newTabAction != nullptr);
+
+    QTest::keyClicks(editorAt(window, 0), QStringLiteral("alpha"));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QTest::keyClicks(editorAt(window, 1), QStringLiteral("beta"));
+    QCOMPARE(tabBar->count(), 2);
+    QVERIFY(editorAt(window, 0)->document()->isModified());
+    QVERIFY(editorAt(window, 1)->document()->isModified());
+
+    QTimer::singleShot(0, this, []() {
+        clickBox(QMessageBox::Discard, QStringLiteral("alpha"));
+        QTimer::singleShot(0, []() { clickBox(QMessageBox::Cancel, QStringLiteral("beta")); });
+    });
+    QVERIFY(!window.close());
+    QCoreApplication::processEvents();
+    QVERIFY(window.isVisible());
+    QCOMPARE(tabBar->count(), 2);
+    QVERIFY(editorAt(window, 0)->document()->isModified());
+    QCOMPARE(editorAt(window, 0)->toPlainText(), QStringLiteral("alpha"));
+    QCOMPARE(editorAt(window, 1)->toPlainText(), QStringLiteral("beta"));
+    tabBar->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    QVERIFY(saveAction->isEnabled());
+
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Cancel, QStringLiteral("alpha")); });
+    QVERIFY(!window.close());
+    QCoreApplication::processEvents();
+    QVERIFY(window.isVisible());
+    QCOMPARE(tabBar->count(), 2);
+    QVERIFY(editorAt(window, 0)->document()->isModified());
+    QVERIFY(saveAction->isEnabled());
+}
+
+void ShellTest::closeInactiveTabKeepsStack()
+{
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("editorStack"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *sidebarList = window.findChild<QListWidget *>(QStringLiteral("sidebarTabList"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(stack != nullptr);
+    QVERIFY(newTabAction != nullptr);
+    QVERIFY(menuButton != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(sidebarList != nullptr);
+
+    QTest::keyClicks(editorAt(window, 0), QStringLiteral("one"));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QTest::keyClicks(editorAt(window, 1), QStringLiteral("two"));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QTest::keyClicks(editorAt(window, 2), QStringLiteral("three"));
+    QCOMPARE(tabBar->count(), 3);
+    QCOMPARE(tabBar->currentIndex(), 2);
+
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard, QStringLiteral("one")); });
+    QTest::mouseClick(tabButtonAt(tabBar, 0), Qt::LeftButton);
+    QCoreApplication::processEvents();
+
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(stack->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 1);
+    QCOMPARE(stack->currentIndex(), 1);
+    QWidget *page = stack->currentWidget();
+    QVERIFY(page != nullptr);
+    auto *visible = page->findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(visible != nullptr);
+    QCOMPARE(visible->toPlainText(), QStringLiteral("three"));
+    QCOMPARE(editorAt(window, 1)->toPlainText(), QStringLiteral("three"));
+    QCOMPARE(editorAt(window, tabBar->currentIndex()), visible);
+    QCOMPARE(sidebarList->currentRow(), 1);
+    QCOMPARE(window.windowTitle(), QStringLiteral("three - CimpleNote"));
+}
+
+void ShellTest::ctrlWAndCtrlQ()
+{
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    window.activateWindow();
+    QCoreApplication::processEvents();
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    auto *closeTabAction = window.findChild<QAction *>(QStringLiteral("closeTabAction"));
+    auto *quitAction = window.findChild<QAction *>(QStringLiteral("quitAction"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(newTabAction != nullptr);
+    QVERIFY(closeTabAction != nullptr);
+    QVERIFY(quitAction != nullptr);
+    QVERIFY(menuButton != nullptr);
+    QVERIFY(sidebar != nullptr);
+
+    const QKeySequence closeKey(Qt::CTRL | Qt::Key_W);
+    const QKeySequence quitKey(Qt::CTRL | Qt::Key_Q);
+    QCOMPARE(closeTabAction->shortcut(), closeKey);
+    QVERIFY(closeTabAction->shortcuts().contains(closeKey));
+    for (const QKeySequence &seq : QKeySequence::keyBindings(QKeySequence::Close)) {
+        QVERIFY(closeTabAction->shortcuts().contains(seq));
+    }
+    QCOMPARE(quitAction->shortcut(), quitKey);
+    QVERIFY(quitAction->shortcuts().contains(quitKey));
+    for (const QKeySequence &seq : QKeySequence::keyBindings(QKeySequence::Quit)) {
+        QVERIFY(quitAction->shortcuts().contains(seq));
+    }
+    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarCloseTab")),
+             closeKey.toString(QKeySequence::NativeText));
+    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarQuit")),
+             quitKey.toString(QKeySequence::NativeText));
+
+    QVERIFY(!sidebar->isVisible());
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 1);
+    QTest::keySequence(&window, closeKey);
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 1);
+
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarCloseTab")),
+             closeKey.toString(QKeySequence::NativeText));
+    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarQuit")),
+             quitKey.toString(QKeySequence::NativeText));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 2);
+    QTest::keySequence(&window, closeKey);
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 1);
+}
+
+void ShellTest::duplicateOpenSwitches()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("shared.txt"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(QByteArrayLiteral("hello-shared")) > 0);
+    file.close();
+
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(newTabAction != nullptr);
+
+    QString error;
+    QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+    QCOMPARE(tabBar->count(), 1);
+    QCOMPARE(editorAt(window, 0)->toPlainText(), QStringLiteral("hello-shared"));
+    QCOMPARE(window.documentPath(), QFileInfo(path).absoluteFilePath());
+
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 1);
+
+    QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 0);
+    QCOMPARE(editorAt(window, 0)->toPlainText(), QStringLiteral("hello-shared"));
+    QCOMPARE(window.documentPath(), QFileInfo(path).absoluteFilePath());
+}
+
+void ShellTest::linuxDesktopChrome()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("XDG_CURRENT_DESKTOP caption layout is Linux-only");
+#else
+    const QByteArray previousDesktop = qgetenv("XDG_CURRENT_DESKTOP");
+    const QByteArray previousSession = qgetenv("XDG_SESSION_DESKTOP");
+    const auto restore = qScopeGuard([&]() {
+        if (previousDesktop.isEmpty()) {
+            qunsetenv("XDG_CURRENT_DESKTOP");
+        } else {
+            qputenv("XDG_CURRENT_DESKTOP", previousDesktop);
+        }
+        if (previousSession.isEmpty()) {
+            qunsetenv("XDG_SESSION_DESKTOP");
+        } else {
+            qputenv("XDG_SESSION_DESKTOP", previousSession);
+        }
+    });
+
+    auto countNamed = [](MainWindow &window, const QString &name) {
+        return window.findChildren<QAbstractButton *>(name).size();
+    };
+
+    {
+        qputenv("XDG_CURRENT_DESKTOP", "KDE");
+        qputenv("XDG_SESSION_DESKTOP", "KDE");
+        MainWindow window;
+        QCOMPARE(countNamed(window, QStringLiteral("captionMinimize")), 1);
+        QCOMPARE(countNamed(window, QStringLiteral("captionMaximize")), 1);
+        QCOMPARE(countNamed(window, QStringLiteral("captionClose")), 1);
+        auto *frame = window.findChild<QWidget *>(QStringLiteral("resizeFrame"));
+        QVERIFY(frame != nullptr);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+        QVERIFY(frame->isVisible());
+        QCOMPARE(frame->mask().subtracted(QRegion(frame->rect().adjusted(6, 4, -6, -6))).isEmpty(),
+                 false);
+    }
+
+    {
+        qputenv("XDG_CURRENT_DESKTOP", "GNOME");
+        qputenv("XDG_SESSION_DESKTOP", "gnome");
+        MainWindow window;
+        QCOMPARE(countNamed(window, QStringLiteral("captionMinimize")), 0);
+        QCOMPARE(countNamed(window, QStringLiteral("captionMaximize")), 0);
+        QCOMPARE(countNamed(window, QStringLiteral("captionClose")), 1);
+        auto *frame = window.findChild<QWidget *>(QStringLiteral("resizeFrame"));
+        QVERIFY(frame != nullptr);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+        QVERIFY(frame->isVisible());
+    }
+
+    {
+        qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+        qputenv("XDG_SESSION_DESKTOP", "hyprland");
+        MainWindow window;
+        QCOMPARE(countNamed(window, QStringLiteral("captionMinimize")), 0);
+        QCOMPARE(countNamed(window, QStringLiteral("captionMaximize")), 0);
+        QCOMPARE(countNamed(window, QStringLiteral("captionClose")), 1);
+        QVERIFY(window.findChild<QWidget *>(QStringLiteral("resizeFrame")) == nullptr);
+    }
+#endif
+}
+
+void ShellTest::saveWriteFailure()
+{
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0) {
+        QSKIP("root can write through mode 0444 files");
+    }
+#endif
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("readonly.txt"));
+    const QByteArray original = QByteArrayLiteral("byte-identical");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(original) == original.size());
+    file.close();
+    const QByteArray before = sha256(original);
+
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    QString error;
+    QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+    QPlainTextEdit *editor = editorAt(window, 0);
+    QVERIFY(editor != nullptr);
+    QTest::keyClicks(editor, QStringLiteral(" extra"));
+    QVERIFY(editor->document()->isModified());
+    auto *saveAction = window.findChild<QAction *>(QStringLiteral("saveAction"));
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(saveAction != nullptr);
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(saveAction->isEnabled());
+
+#ifdef Q_OS_UNIX
+    QCOMPARE(::chmod(QFile::encodeName(path).constData(), static_cast<mode_t>(0444)), 0);
+    const auto restoreMode = qScopeGuard([&]() {
+        ::chmod(QFile::encodeName(path).constData(), static_cast<mode_t>(0644));
+    });
+#else
+    QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser
+                                | QFileDevice::ReadGroup | QFileDevice::ReadOther));
+    const auto restoreMode = qScopeGuard([&]() {
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                            | QFileDevice::ReadUser | QFileDevice::WriteUser);
+    });
+#endif
+
+    QTimer::singleShot(0, this, []() { clickWarning(); });
+    saveAction->trigger();
+    QCoreApplication::processEvents();
+    QVERIFY(editor->document()->isModified());
+    QVERIFY(saveAction->isEnabled());
+    QCOMPARE(fileSha(path), before);
+
+    const QString title = tabBar->tabText(0);
+    QTimer::singleShot(0, this, [title]() {
+        clickBox(QMessageBox::Save, title);
+        QTimer::singleShot(0, []() { clickWarning(); });
+    });
+    QVERIFY(!window.close());
+    QCoreApplication::processEvents();
+    QVERIFY(window.isVisible());
+    QVERIFY(editor->document()->isModified());
+    QVERIFY(saveAction->isEnabled());
+    QCOMPARE(fileSha(path), before);
+}
+
+void ShellTest::mouseClickSwitchesTab()
+{
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("editorStack"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *sidebarList = window.findChild<QListWidget *>(QStringLiteral("sidebarTabList"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(stack != nullptr);
+    QVERIFY(newTabAction != nullptr);
+    QVERIFY(menuButton != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(sidebarList != nullptr);
+
+    QTest::keyClicks(editorAt(window, 0), QStringLiteral("alpha"));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    QTest::keyClicks(editorAt(window, 1), QStringLiteral("bravo"));
+    QCOMPARE(tabBar->currentIndex(), 1);
+
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+
+    const QRect firstTab = tabBar->tabRect(0);
+    QVERIFY(firstTab.isValid());
+    QTest::mouseClick(tabBar, Qt::LeftButton, Qt::NoModifier, firstTab.center());
+    QCoreApplication::processEvents();
+
+    QCOMPARE(tabBar->currentIndex(), 0);
+    QCOMPARE(stack->currentIndex(), 0);
+    QWidget *page = stack->currentWidget();
+    QVERIFY(page != nullptr);
+    auto *visible = page->findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(visible != nullptr);
+    QCOMPARE(visible->toPlainText(), QStringLiteral("alpha"));
+    QCOMPARE(sidebarList->currentRow(), 0);
+    QCOMPARE(window.windowTitle(), QStringLiteral("alpha - CimpleNote"));
 }
 
 QTEST_MAIN(ShellTest)

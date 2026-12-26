@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QLatin1String>
 #include <QPalette>
+#include <QString>
 #include <QWidget>
 
 namespace {
@@ -102,10 +103,15 @@ void Theme::apply(Qt::ColorScheme scheme)
     for (QWidget *widget : widgets) {
         widget->setPalette(palette);
     }
-    QFile style(QStringLiteral(":/style/app.qss"));
-    if (style.open(QIODevice::ReadOnly)) {
-        app->setStyleSheet(QString::fromUtf8(style.readAll()));
-    } else {
-        app->setStyleSheet(app->styleSheet());
+
+    static QString cachedStyle;
+    if (cachedStyle.isEmpty()) {
+        QFile style(QStringLiteral(":/style/app.qss"));
+        if (style.open(QIODevice::ReadOnly)) {
+            cachedStyle = QString::fromUtf8(style.readAll());
+        }
+    }
+    if (app->styleSheet().isEmpty() && !cachedStyle.isEmpty()) {
+        app->setStyleSheet(cachedStyle);
     }
 }

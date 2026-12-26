@@ -23,6 +23,7 @@
 #include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
+#include <QList>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMenu>
@@ -50,6 +51,20 @@ int titleRowHeight()
 #else
     return 36;
 #endif
+}
+
+QList<QKeySequence> shortcutsWithPreferred(const QKeySequence &preferred,
+                                           QKeySequence::StandardKey standard)
+{
+    QList<QKeySequence> sequences;
+    sequences.append(preferred);
+    const QList<QKeySequence> platform = QKeySequence::keyBindings(standard);
+    for (const QKeySequence &seq : platform) {
+        if (!sequences.contains(seq)) {
+            sequences.append(seq);
+        }
+    }
+    return sequences;
 }
 
 int tabPillHeight()
@@ -319,12 +334,15 @@ public:
         setCursor(Qt::ArrowCursor);
         switch (kind) {
         case Kind::Minimize:
+            setObjectName(QStringLiteral("captionMinimize"));
             setToolTip(QStringLiteral("Minimize"));
             break;
         case Kind::Maximize:
+            setObjectName(QStringLiteral("captionMaximize"));
             setToolTip(QStringLiteral("Maximize"));
             break;
         case Kind::Close:
+            setObjectName(QStringLiteral("captionClose"));
             setToolTip(QStringLiteral("Close"));
             break;
         }
@@ -400,6 +418,7 @@ public:
     explicit ResizeFrame(QWidget *parent)
         : QWidget(parent)
     {
+        setObjectName(QStringLiteral("resizeFrame"));
         setAttribute(Qt::WA_TransparentForMouseEvents, false);
         setMouseTracking(true);
     }
@@ -417,7 +436,7 @@ public:
         }
         setGeometry(host->rect());
         QRegion region(rect());
-        region -= QRect(rect().adjusted(6, 6, -6, -6));
+        region -= QRect(rect().adjusted(kSide, kTop, -kSide, -kSide));
         setMask(region);
         raise();
     }
@@ -458,16 +477,16 @@ private:
     Qt::Edges edgesAt(QPoint pos) const
     {
         Qt::Edges edges;
-        if (pos.x() <= 6) {
+        if (pos.x() <= kSide) {
             edges |= Qt::LeftEdge;
         }
-        if (pos.x() >= width() - 6) {
+        if (pos.x() >= width() - kSide) {
             edges |= Qt::RightEdge;
         }
-        if (pos.y() <= 6) {
+        if (pos.y() <= kTop) {
             edges |= Qt::TopEdge;
         }
-        if (pos.y() >= height() - 6) {
+        if (pos.y() >= height() - kSide) {
             edges |= Qt::BottomEdge;
         }
         return edges;
@@ -494,6 +513,8 @@ private:
         return Qt::ArrowCursor;
     }
 
+    static constexpr int kSide = 6;
+    static constexpr int kTop = 4;
     bool m_outline = false;
 };
 
@@ -703,14 +724,16 @@ void MainWindow::setupActions()
 
     m_closeTabAction = m_menu->addAction(QStringLiteral("Close tab"));
     m_closeTabAction->setObjectName(QStringLiteral("closeTabAction"));
-    m_closeTabAction->setShortcut(QKeySequence::Close);
+    m_closeTabAction->setShortcuts(
+        shortcutsWithPreferred(QKeySequence(Qt::CTRL | Qt::Key_W), QKeySequence::Close));
     m_closeTabAction->setShortcutContext(Qt::WindowShortcut);
     addAction(m_closeTabAction);
     connect(m_closeTabAction, &QAction::triggered, this, [this]() { closeCurrentTab(); });
 
     m_quitAction = m_menu->addAction(QStringLiteral("Quit"));
     m_quitAction->setObjectName(QStringLiteral("quitAction"));
-    m_quitAction->setShortcut(QKeySequence::Quit);
+    m_quitAction->setShortcuts(
+        shortcutsWithPreferred(QKeySequence(Qt::CTRL | Qt::Key_Q), QKeySequence::Quit));
     m_quitAction->setShortcutContext(Qt::WindowShortcut);
     addAction(m_quitAction);
     connect(m_quitAction, &QAction::triggered, this, [this]() { close(); });
@@ -1134,14 +1157,16 @@ void MainWindow::closeTabAt(int index, bool promptIfModified)
         if (index >= m_tabs.size()) {
             return;
         }
-        if (m_tabs[index].editor->document()->isModified()) {
-            return;
-        }
     }
     TabSession session = m_tabs.takeAt(index);
-    m_tabBar->removeTab(index);
-    QWidget *page = session.editor->parentWidget();
-    m_editorStack->removeWidget(page);
+    QWidget *page = session.editor != nullptr ? session.editor->parentWidget() : nullptr;
+    {
+        const QSignalBlocker barBlocker(m_tabBar);
+        if (page != nullptr) {
+            m_editorStack->removeWidget(page);
+        }
+        m_tabBar->removeTab(index);
+    }
     session.editor->deleteLater();
     if (page != nullptr) {
         page->deleteLater();
@@ -1149,15 +1174,9 @@ void MainWindow::closeTabAt(int index, bool promptIfModified)
     session.document->deleteLater();
     if (m_tabs.isEmpty()) {
         newTab();
-    } else {
-        updateWindowTitle();
-        updateSaveEnabled();
-        syncEditorName();
-        syncSidebar();
-        if (QPlainTextEdit *editor = currentEditor()) {
-            editor->setFocus();
-        }
+        return;
     }
+    onCurrentTabChanged(m_tabBar->currentIndex());
 }
 
 bool MainWindow::promptToSaveTab(int index)
@@ -1176,7 +1195,6 @@ bool MainWindow::promptToSaveTab(int index)
         return false;
     }
     if (result == QMessageBox::Discard) {
-        m_tabs[index].editor->document()->setModified(false);
         return true;
     }
     const int previous = currentIndex();

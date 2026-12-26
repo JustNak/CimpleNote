@@ -11,9 +11,11 @@
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QString>
+#include <QTabBar>
 #include <QTest>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QWidget>
 
 #include <cstdio>
 
@@ -173,8 +175,22 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     Theme::apply(Qt::ColorScheme::Dark);
     const qint64 darkNs = timer.nsecsElapsed();
     assertExactPalette(QApplication::palette(), Qt::ColorScheme::Dark);
-    QCOMPARE(editor->palette().color(QPalette::Base),
-             Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Base));
+    const QPalette darkPalette = Theme::paletteFor(Qt::ColorScheme::Dark);
+    QCOMPARE(editor->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
+    QCOMPARE(editor->palette().color(QPalette::Text), darkPalette.color(QPalette::Text));
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    QVERIFY(titleRow != nullptr);
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(shell != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QCOMPARE(titleRow->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
+    QCOMPARE(tabBar->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
+    QCOMPARE(shell->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
+    QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
+             darkPalette.color(QPalette::AlternateBase));
     QCOMPARE(editor->toPlainText(), QStringLiteral("theme switch"));
     QCOMPARE(editor->textCursor().position(), 5);
     QCOMPARE(editor->document(), document);
@@ -185,8 +201,14 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     Theme::apply(Qt::ColorScheme::Light);
     const qint64 lightNs = timer.nsecsElapsed();
     assertExactPalette(QApplication::palette(), Qt::ColorScheme::Light);
-    QCOMPARE(editor->palette().color(QPalette::Base),
-             Theme::paletteFor(Qt::ColorScheme::Light).color(QPalette::Base));
+    const QPalette lightPalette = Theme::paletteFor(Qt::ColorScheme::Light);
+    QCOMPARE(editor->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
+    QCOMPARE(editor->palette().color(QPalette::Text), lightPalette.color(QPalette::Text));
+    QCOMPARE(titleRow->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
+    QCOMPARE(tabBar->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
+    QCOMPARE(shell->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
+    QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
+             lightPalette.color(QPalette::AlternateBase));
 
     QCOMPARE(editor->toPlainText(), QStringLiteral("theme switch"));
     QCOMPARE(editor->textCursor().position(), 5);
