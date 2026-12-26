@@ -133,6 +133,8 @@ def load_expected_translation_units(directory):
                 not _TU_LINE.fullmatch(stripped)
                 or stripped.startswith("/")
                 or ".." in parts
+                or "" in parts
+                or "." in parts
             ):
                 errors.append("FAIL malformed expected translation unit line " + path)
                 continue
@@ -176,6 +178,25 @@ EFFECTIVE_COMPILE = [
 ]
 
 STD = "-std=c++20"
+
+# Allowed -isystem suffixes for TUs that are not in TU_SPEC. Longest-first
+# matching is applied in _split_qt_isystem so include/QtCore wins over include.
+ISYSTEM_SUFFIXES = (
+    "include",
+    "include/QtCore",
+    "include/QtGui",
+    "include/QtWidgets",
+    "include/QtTest",
+    "mkspecs/linux-g++",
+)
+
+ALLOWED_DEFINES = (
+    "QT_CORE_LIB",
+    "QT_GUI_LIB",
+    "QT_WIDGETS_LIB",
+    "QT_TESTLIB_LIB",
+    "QT_NO_DEBUG",
+)
 
 # defines: a string, or (name, (root, relative path)) which is emitted as
 # -Dname="path" because that is the token CMake writes for Qt Test.
@@ -461,6 +482,44 @@ def compile_argv(relative, source, binary, qt, compiler="clang++-18"):
     ]
 
 
+def module_compile_argv(
+    relative,
+    source,
+    binary,
+    qt="",
+    defines=None,
+    includes=None,
+    isystem=None,
+    compiler="clang++-18",
+):
+    """Argv for a TU that is not in TU_SPEC.
+
+    defines are names without -D. includes are (root, rel) pairs. isystem
+    entries are suffixes of qt. An empty isystem list is Qt-free.
+    """
+    define_tokens = ["-D" + name for name in (defines or ())]
+    include_tokens = [
+        "-I" + _root_path(root, rel, source, binary) for root, rel in (includes or ())
+    ]
+    isystem_tokens = []
+    for suffix in (isystem or ()):
+        isystem_tokens.extend(["-isystem", os.path.normpath(os.path.join(qt, suffix))])
+    flags = [token for token in EFFECTIVE_COMPILE if token != "-c"]
+    std_at = flags.index("-Wall")
+    flags = flags[:std_at] + [STD] + flags[std_at:]
+    return [
+        compiler,
+        *define_tokens,
+        *include_tokens,
+        *isystem_tokens,
+        *flags,
+        "-o",
+        relative + ".o",
+        "-c",
+        relative,
+    ]
+
+
 def is_source(token, relative, absolute):
     if token == relative or token == absolute:
         return True
@@ -630,6 +689,130 @@ def format_diff(actual, expected, prefix):
     return lines
 
 
+def _is_under(path, root):
+    try:
+        path_abs = os.path.abspath(os.path.normpath(path))
+        root_abs = os.path.abspath(os.path.normpath(root))
+        return os.path.commonpath([path_abs, root_abs]) == root_abs
+    except (ValueError, OSError):
+        return False
+
+
+def _include_inside(path, source, binary):
+    if path == "":
+        return False
+    path = os.path.normpath(path)
+    if os.path.isabs(path):
+        resolved = [os.path.abspath(path)]
+    else:
+        resolved = [
+            os.path.abspath(os.path.join(source, path)),
+            os.path.abspath(os.path.join(binary, path)),
+        ]
+    return any(
+        _is_under(item, source) or _is_under(item, binary) for item in resolved
+    )
+
+
+def _path_under_root(path, root):
+    if path == "":
+        return False
+    path = os.path.normpath(path)
+    if not os.path.isabs(path):
+        path = os.path.join(root, path)
+    return _is_under(path, root)
+
+
+def _split_qt_isystem(path):
+    path = os.path.normpath(path)
+    suffixes = sorted(
+        (os.path.normpath(item) for item in ISYSTEM_SUFFIXES),
+        key=len,
+        reverse=True,
+    )
+    for suffix in suffixes:
+        if path == suffix:
+            return "", suffix
+        marker = os.sep + suffix
+        if path.endswith(marker):
+            return path[: -len(marker)], suffix
+    return None, None
+
+
+def _define_allowed(token, source, binary):
+    if not token.startswith("-D"):
+        return False
+    body = token[2:]
+    if body in ALLOWED_DEFINES:
+        return True
+    for name, root in (
+        ("QT_TESTCASE_BUILDDIR", binary),
+        ("QT_TESTCASE_SOURCEDIR", source),
+    ):
+        prefix = name + "="
+        if not body.startswith(prefix):
+            continue
+        raw = body[len(prefix) :]
+        quoted = len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'
+        if not quoted:
+            return False
+        return _path_under_root(raw[1:-1], root)
+    return False
+
+
+def generic_bookkeeping_failures(book, relative, source, binary):
+    """Fail-closed compile-cmake tokens for TUs that are not in TU_SPEC."""
+    lines = []
+    prefix = "FAIL " + relative + " "
+    std_count = 0
+    qt_prefix = None
+    index = 0
+    while index < len(book):
+        token = book[index]
+        if token == STD:
+            std_count += 1
+            if std_count > 1:
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token.startswith("-std="):
+            lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token.startswith("-D"):
+            if not _define_allowed(token, source, binary):
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if (
+            token.startswith("-I")
+            and not token.startswith("-include")
+            and not token.startswith("-imacros")
+        ):
+            if not _include_inside(token[2:], source, binary):
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token == "-isystem" and index + 1 < len(book):
+            path = book[index + 1]
+            found_prefix, _suffix = _split_qt_isystem(path)
+            bad = found_prefix is None or (
+                qt_prefix is not None and found_prefix != qt_prefix
+            )
+            if found_prefix is not None and qt_prefix is None:
+                qt_prefix = found_prefix
+            if bad:
+                lines.append(prefix + "contains token " + token)
+                lines.append(prefix + "contains token " + path)
+            index += 2
+            continue
+        lines.append(prefix + "contains token " + token)
+        index += 1
+    if std_count == 0:
+        lines.append(prefix + "missing " + STD)
+    return lines
+
+
 def qt_prefix_from_book(tokens):
     """The Qt prefix implied by an -isystem path that ends in include/QtCore."""
     needle = "/include/QtCore"
@@ -657,11 +840,14 @@ def driver_failures(argv, relative, absolute, source, binary):
     lines.extend(notes)
     book = normalize_book(book)
     if check_on("compile-cmake"):
-        qt = qt_prefix_from_book(book)
-        if qt is None:
-            qt = "__qt_prefix_missing__"
-        expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
-        lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
+        if relative in TU_SPEC:
+            qt = qt_prefix_from_book(book)
+            if qt is None:
+                qt = "__qt_prefix_missing__"
+            expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
+            lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
+        else:
+            lines.extend(generic_bookkeeping_failures(book, relative, source, binary))
     if check_on("compile-effective"):
         lines.extend(format_diff(rest, EFFECTIVE_COMPILE, "FAIL " + relative + " "))
     return lines

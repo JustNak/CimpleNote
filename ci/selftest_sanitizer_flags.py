@@ -36,6 +36,8 @@ import check_sanitizer_flags as checker  # noqa: E402
 
 TU = "src/app/main.cpp"
 OTHERS = ("src/app/MainWindow.cpp", "tests/tst_smoke.cpp")
+CORE_TU = "src/core/Doc.cpp"
+MD_TU = "src/markdown/Parser.cpp"
 
 # cc1 tokens observed from clang++-18 -### for the planted driver flags.
 CC1_WITH_VPTR = (
@@ -88,6 +90,38 @@ QT = "/opt/qt/6.12.1/gcc_64"
 
 def good_tokens(tu, source, binary):
     return checker.compile_argv(tu, source, binary, QT)
+
+
+def core_tokens(source, binary, extra=None, drop=None):
+    tokens = checker.module_compile_argv(
+        CORE_TU,
+        source,
+        binary,
+        QT,
+        defines=["QT_CORE_LIB"],
+        includes=[
+            ("source", "src/core"),
+            ("binary", "src/core/cimplenote_core_autogen/include"),
+        ],
+        isystem=["include/QtCore", "include", "mkspecs/linux-g++"],
+    )
+    if drop is not None:
+        tokens = [token for token in tokens if token != drop]
+    if extra:
+        tokens = list(tokens) + list(extra)
+    return tokens
+
+
+def markdown_tokens(source, binary):
+    return checker.module_compile_argv(
+        MD_TU,
+        source,
+        binary,
+        "",
+        defines=(),
+        includes=[("source", "src/markdown")],
+        isystem=(),
+    )
 
 
 def command_entry(workspace, tu, tokens):
@@ -213,11 +247,15 @@ def write_db(directory, name, entries):
     return path
 
 
+def write_tu_file(directory, relative):
+    os.makedirs(os.path.join(directory, os.path.dirname(relative)), exist_ok=True)
+    with open(os.path.join(directory, relative), "w", encoding="utf-8") as handle:
+        handle.write("int cimplenote_tu;\n")
+
+
 def prepare_tree(directory):
-    for relative in ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp"):
-        os.makedirs(os.path.join(directory, os.path.dirname(relative)), exist_ok=True)
-        with open(os.path.join(directory, relative), "w", encoding="utf-8") as handle:
-            handle.write("int cimplenote_tu;\n")
+    for relative in ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp", CORE_TU, MD_TU):
+        write_tu_file(directory, relative)
     with open(os.path.join(directory, "w.cfg"), "w", encoding="utf-8") as handle:
         handle.write("-w\n")
     with open(os.path.join(directory, "silence.h"), "w", encoding="utf-8") as handle:
@@ -620,6 +658,28 @@ def main():
             True,
             malformed_dir,
         )
+        dot_pin_dir, dot_pin_paths = write_expected_dir(
+            os.path.join(directory, "dot-pin-path"),
+            {"app.txt": "./src/app/main.cpp\n"},
+        )
+        remember(
+            "dot-pin-path",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + dot_pin_paths["app.txt"]],
+            True,
+            dot_pin_dir,
+        )
+        slash_pin_dir, slash_pin_paths = write_expected_dir(
+            os.path.join(directory, "double-slash-pin-path"),
+            {"app.txt": "src//app/main.cpp\n"},
+        )
+        remember(
+            "double-slash-pin-path",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + slash_pin_paths["app.txt"]],
+            True,
+            slash_pin_dir,
+        )
 
         for item in structural:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
@@ -898,6 +958,87 @@ def main():
             False,
             union_dir,
         ))
+
+        module_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-new-tus-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+                "markdown.txt": MD_TU + "\n",
+            },
+        )
+        module_entries = database(
+            workspace, binary, good_tokens(TU, workspace, binary)
+        )
+        module_entries.append(
+            command_entry(workspace, CORE_TU, core_tokens(workspace, binary))
+        )
+        module_entries.append(
+            command_entry(workspace, MD_TU, markdown_tokens(workspace, binary))
+        )
+        module_db = write_db(directory, "module-new-tus", module_entries)
+        fixtures.append((
+            "module-new-tus",
+            module_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(CORE_TU, []),
+                *_gate_rows(MD_TU, []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+            ],
+            False,
+            module_pin_dir,
+        ))
+
+        core_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-core-only-pins"),
+            {"core.txt": CORE_TU + "\n"},
+        )
+
+        def core_fixture(name, tokens, fail_lines, must_fail=True):
+            path = write_db(
+                directory,
+                name,
+                [command_entry(workspace, CORE_TU, tokens)],
+            )
+            fixtures.append((
+                name,
+                path,
+                _gate_rows(CORE_TU, fail_lines),
+                must_fail,
+                core_pin_dir,
+            ))
+
+        core_fixture(
+            "module-bad-define",
+            core_tokens(workspace, binary, extra=["-DFOO"]),
+            ["FAIL " + CORE_TU + " contains token -DFOO"],
+        )
+        core_fixture(
+            "module-bad-include",
+            core_tokens(
+                workspace, binary, extra=["-I/tmp/cimplenote-outside-include"]
+            ),
+            [
+                "FAIL "
+                + CORE_TU
+                + " contains token -I/tmp/cimplenote-outside-include"
+            ],
+        )
+        core_fixture(
+            "module-missing-std",
+            core_tokens(workspace, binary, drop="-std=c++20"),
+            ["FAIL " + CORE_TU + " missing -std=c++20"],
+        )
+        core_fixture(
+            "module-dropped-sanitize",
+            core_tokens(workspace, binary, drop="-fsanitize=address,undefined"),
+            [
+                "FAIL " + CORE_TU + " missing -fsanitize=address,undefined",
+                *["FAIL " + CORE_TU + " cc1 missing sanitizer " + name for name in CC1_NAMES],
+            ],
+        )
 
         killed = 0
         mutants = []

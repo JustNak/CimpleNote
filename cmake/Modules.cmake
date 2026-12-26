@@ -4,10 +4,10 @@
 #
 # A module CMakeLists.txt should:
 #   add_library(cimplenote_<mod> ...)
-#   cimplenote_apply_warnings(cimplenote_<mod>)
-#   cimplenote_configure_target(cimplenote_<mod>)  # sanitizers, if needed
-#   cimplenote_register_module(cimplenote_<mod>)   # optional; well-known
-#                                                  # names are linked anyway
+#   cimplenote_apply_warnings(cimplenote_<mod>)  # warnings + sanitizers
+#   cimplenote_register_module(cimplenote_<mod>) # optional; also applies
+#                                                # warnings + sanitizers.
+#                                                # well-known names are linked anyway
 #
 # Well-known library target names, linked onto CimpleNote when they exist:
 #   cimplenote_core, cimplenote_storage, cimplenote_markdown, cimplenote_search
@@ -16,20 +16,7 @@
 # exist, so the CimpleNote link line stays identical to today.
 
 function(cimplenote_apply_warnings target)
-    if(MSVC)
-        target_compile_options(${target} PRIVATE
-            /W4
-            /WX
-            /permissive-)
-    else()
-        target_compile_options(${target} PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Wconversion
-            -Wshadow
-            -Werror)
-    endif()
+    cimplenote_configure_target(${target})
 endfunction()
 
 define_property(GLOBAL PROPERTY CIMPLENOTE_MODULE_LIBS
@@ -37,6 +24,7 @@ define_property(GLOBAL PROPERTY CIMPLENOTE_MODULE_LIBS
     FULL_DOCS "Target names appended by cimplenote_register_module.")
 
 function(cimplenote_register_module lib)
+    cimplenote_configure_target(${lib})
     set_property(GLOBAL APPEND PROPERTY CIMPLENOTE_MODULE_LIBS "${lib}")
 endfunction()
 
