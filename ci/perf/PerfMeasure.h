@@ -607,6 +607,7 @@ public:
 
     void arm()
     {
+        m_sawPaint = false;
         m_paintNsecs = -1;
         m_clock.restart();
     }
@@ -618,15 +619,24 @@ public:
 
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event->type() == QEvent::Paint && m_paintNsecs < 0) {
-            m_paintNsecs = m_clock.nsecsElapsed();
+        if (event->type() == QEvent::Paint) {
+            m_sawPaint = true;
         }
         return QObject::eventFilter(watched, event);
+    }
+
+    // Call after processEvents returns so the stamp includes paintEvent.
+    void stampAfterPaint()
+    {
+        if (m_paintNsecs < 0 && m_sawPaint) {
+            m_paintNsecs = m_clock.nsecsElapsed();
+        }
     }
 
 private:
     QElapsedTimer m_clock;
     qint64 m_paintNsecs = -1;
+    bool m_sawPaint = false;
 };
 
 inline bool waitForPaint(PaintProbe *probe, int timeoutMs)
@@ -641,6 +651,7 @@ inline bool waitForPaint(PaintProbe *probe, int timeoutMs)
             return false;
         }
         QCoreApplication::processEvents(QEventLoop::AllEvents, 16);
+        probe->stampAfterPaint();
     }
     return true;
 }

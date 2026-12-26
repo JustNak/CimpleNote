@@ -105,6 +105,9 @@ double measureOpenMs(QPlainTextEdit *editor,
                      qint64 sizeBytes,
                      QByteArray *error)
 {
+    flushThenArm(probe);
+    QElapsedTimer timer;
+    timer.start();
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *error = QByteArray("FAIL could not open generated UTF-8 file");
@@ -115,9 +118,6 @@ double measureOpenMs(QPlainTextEdit *editor,
         *error = QByteArray("FAIL generated UTF-8 file size mismatch");
         return 0.0;
     }
-    flushThenArm(probe);
-    QElapsedTimer timer;
-    timer.start();
     editor->setPlainText(QString::fromUtf8(bytes));
     const int timeout = static_cast<int>(paintTimeoutMs(sizeBytes));
     if (!cimplenote_perf::waitForPaint(probe, timeout)) {
