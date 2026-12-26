@@ -15,12 +15,15 @@ cimplenote_add_qt_test(tst_perf_editor
 add_dependencies(tst_perf_startup CimpleNote)
 add_dependencies(tst_perf_editor CimpleNote)
 
-file(GENERATE
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cimplenote_app_path.txt"
-    CONTENT "$<TARGET_FILE:CimpleNote>\n")
+# Multi-config generators (Visual Studio) cannot write one OUTPUT path whose
+# CONTENT is $<TARGET_FILE:...>: each config would emit a different path.
 if(CMAKE_CONFIGURATION_TYPES)
     file(GENERATE
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/cimplenote_app_path.txt"
+        CONTENT "$<TARGET_FILE:CimpleNote>\n")
+else()
+    file(GENERATE
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cimplenote_app_path.txt"
         CONTENT "$<TARGET_FILE:CimpleNote>\n")
 endif()
 

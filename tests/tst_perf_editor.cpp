@@ -33,7 +33,7 @@ QString makeLineDocument(int lineCount)
     QString text;
     text.reserve(lineCount * 72);
     for (int i = 0; i < lineCount; ++i) {
-        text.append(QStringLiteral("L%1 café UTF-8 CimpleNote editor line.\n")
+        text.append(QStringLiteral("L%1 caf\u00e9 UTF-8 CimpleNote editor line.\n")
                         .arg(i, 5, 10, QLatin1Char('0')));
     }
     return text;
