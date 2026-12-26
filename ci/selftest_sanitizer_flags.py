@@ -516,6 +516,19 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cimplenote-flag-mutants-") as directory:
         prepare_tree(directory)
         workspace = directory
+        app_only_pins, _ = write_expected_dir(
+            os.path.join(directory, "app-only-expected"),
+            {
+                "app.txt": (
+                    "src/app/MainWindow.cpp\n"
+                    "src/app/main.cpp\n"
+                    "tests/tst_smoke.cpp\n"
+                )
+            },
+        )
+
+        def pins_for(explicit):
+            return app_only_pins if explicit is None else explicit
 
         structural = []
 
@@ -526,6 +539,8 @@ def main():
         if pin_errors or tus != [
             "src/app/MainWindow.cpp",
             "src/app/main.cpp",
+            "tests/tst_perf_editor.cpp",
+            "tests/tst_perf_startup.cpp",
             "tests/tst_smoke.cpp",
         ]:
             failures.append(
@@ -687,7 +702,9 @@ def main():
 
         for item in structural:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
-            code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
+            code, actual, stderr = run_checker(
+                path, workspace, expected_dir=pins_for(expected_dir)
+            )
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
             else:
@@ -1221,7 +1238,7 @@ def main():
         for item in fixtures:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
             code, actual, stderr = run_checker(
-                path, workspace, expected_dir=expected_dir
+                path, workspace, expected_dir=pins_for(expected_dir)
             )
             if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
                 failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
@@ -1248,7 +1265,7 @@ def main():
             for item in fixtures:
                 name, path, expected, must_fail, expected_dir = unpack_case(item)
                 code, actual, stderr = run_checker(
-                    path, workspace, env, expected_dir=expected_dir
+                    path, workspace, env, expected_dir=pins_for(expected_dir)
                 )
                 if must_fail and code != 0:
                     still += 1
@@ -1276,6 +1293,8 @@ def main():
         expected = [
             *_gate_rows("src/app/MainWindow.cpp", []),
             *_gate_rows("src/app/main.cpp", []),
+            *_gate_rows("tests/tst_perf_editor.cpp", []),
+            *_gate_rows("tests/tst_perf_startup.cpp", []),
             *_gate_rows("tests/tst_smoke.cpp", []),
             "PASS link cimplenote_window allowlist",
             "PASS link CimpleNote allowlist",
