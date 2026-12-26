@@ -61,18 +61,95 @@ import argparse
 import difflib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 
-EXPECTED = [
-    "src/app/MainWindow.cpp",
-    "src/app/Theme.cpp",
-    "src/app/main.cpp",
-    "tests/tst_smoke.cpp",
-    "tests/tst_theme.cpp",
-]
+# Expected TUs are the sorted union of *.txt files in --expected-dir
+# (default: ci/sanitizer_expected next to this script). On this branch
+# that union is app.txt plus theme.txt (Theme.cpp and tst_theme.cpp).
+
+_TU_LINE = re.compile(r"^[A-Za-z0-9_./+-]+$")
+
+
+def default_expected_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "sanitizer_expected")
+
+
+def load_expected_translation_units(directory):
+    """Load the expected TU set as the union of *.txt files.
+
+    Returns (sorted_paths, error_lines). A non-empty error list means fail
+    closed: the directory is missing, not a directory, has no *.txt files,
+    a file is empty or not UTF-8, a line is blank or malformed, or a TU is
+    duplicated within or across files.
+    """
+    errors = []
+    if not os.path.exists(directory):
+        return [], ["FAIL missing expected translation unit directory " + directory]
+    if not os.path.isdir(directory):
+        return [], [
+            "FAIL expected translation unit directory is not a directory " + directory
+        ]
+    try:
+        names = sorted(
+            name
+            for name in os.listdir(directory)
+            if name.endswith(".txt") and os.path.isfile(os.path.join(directory, name))
+        )
+    except OSError:
+        return [], ["FAIL missing expected translation unit directory " + directory]
+    if not names:
+        return [], ["FAIL no expected translation unit files in " + directory]
+
+    seen = {}
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            with open(path, encoding="utf-8", errors="strict") as handle:
+                raw = handle.read()
+        except UnicodeDecodeError:
+            errors.append("FAIL expected translation unit file is not valid UTF-8 " + path)
+            continue
+        except OSError:
+            errors.append("FAIL missing expected translation unit file " + path)
+            continue
+        file_errors_before = len(errors)
+        tus_in_file = 0
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if stripped == "":
+                errors.append("FAIL blank expected translation unit line " + path)
+                continue
+            if stripped.startswith("#"):
+                continue
+            if line != stripped:
+                errors.append("FAIL malformed expected translation unit line " + path)
+                continue
+            parts = stripped.split("/")
+            if (
+                not _TU_LINE.fullmatch(stripped)
+                or stripped.startswith("/")
+                or ".." in parts
+                or "" in parts
+                or "." in parts
+            ):
+                errors.append("FAIL malformed expected translation unit line " + path)
+                continue
+            if stripped in seen:
+                errors.append(
+                    "FAIL duplicate expected translation unit " + stripped + " in " + path
+                )
+                continue
+            seen[stripped] = path
+            tus_in_file += 1
+        if tus_in_file == 0 and len(errors) == file_errors_before:
+            errors.append("FAIL empty expected translation unit file " + path)
+    if errors:
+        return [], errors
+    return sorted(seen.keys()), []
 
 # g++ -print-file-name=libstdc++.so on the sanitizer image (Ubuntu 24.04, gcc 13).
 GCC_INSTALL_DIR = "/usr/lib/gcc/x86_64-linux-gnu/13"
@@ -101,6 +178,35 @@ EFFECTIVE_COMPILE = [
 ]
 
 STD = "-std=c++20"
+
+# Allowed -isystem suffixes for TUs that are not in TU_SPEC. Longest-first
+# matching is applied in _split_qt_isystem so include/QtCore wins over include.
+ISYSTEM_SUFFIXES = (
+    "include",
+    "include/QtCore",
+    "include/QtGui",
+    "include/QtWidgets",
+    "include/QtTest",
+    "mkspecs/linux-g++",
+)
+
+# Bare …/include is not enough to prove a Qt prefix when the compile DB
+# has no TU_SPEC entry to pin one.
+ISYSTEM_QT_SPECIFIC_SUFFIXES = (
+    "include/QtCore",
+    "include/QtGui",
+    "include/QtWidgets",
+    "include/QtTest",
+    "mkspecs/linux-g++",
+)
+
+ALLOWED_DEFINES = (
+    "QT_CORE_LIB",
+    "QT_GUI_LIB",
+    "QT_WIDGETS_LIB",
+    "QT_TESTLIB_LIB",
+    "QT_NO_DEBUG",
+)
 
 # defines: a string, or (name, (root, relative path)) which is emitted as
 # -Dname="path" because that is the token CMake writes for Qt Test.
@@ -205,7 +311,22 @@ def _qlib(qt):
     return qt + "/lib"
 
 
-def link_body(name, qt):
+# Well-known modules auto-linked onto CimpleNote, in cmake/Modules.cmake order.
+# Archives appear in CimpleNote's link.txt immediately after libcimplenote_window.a.
+MODULE_NAMES = ("core", "storage", "markdown", "search")
+
+
+def cimplenote_module_archives(expected):
+    """``../<mod>/libcimplenote_<mod>.a`` for expected TUs under src/<mod>/."""
+    archives = []
+    for mod in MODULE_NAMES:
+        prefix = "src/" + mod + "/"
+        if any(path.startswith(prefix) for path in expected):
+            archives.append("../" + mod + "/libcimplenote_" + mod + ".a")
+    return tuple(archives)
+
+
+def link_body(name, qt, module_archives=()):
     """Pinned tokens after the compiler path is removed."""
     qlib = _qlib(qt)
     if name == "CimpleNote":
@@ -215,6 +336,7 @@ def link_body(name, qt):
         ]
         libs = [
             "libcimplenote_window.a",
+            *module_archives,
             qlib + "/libQt6Widgets.so.6.12.1",
             qlib + "/libQt6Gui.so.6.12.1",
             "/usr/lib/x86_64-linux-gnu/libGLX.so",
@@ -424,6 +546,44 @@ def compile_argv(relative, source, binary, qt, compiler="clang++-18"):
     ]
 
 
+def module_compile_argv(
+    relative,
+    source,
+    binary,
+    qt="",
+    defines=None,
+    includes=None,
+    isystem=None,
+    compiler="clang++-18",
+):
+    """Argv for a TU that is not in TU_SPEC.
+
+    defines are names without -D. includes are (root, rel) pairs. isystem
+    entries are suffixes of qt. An empty isystem list is Qt-free.
+    """
+    define_tokens = ["-D" + name for name in (defines or ())]
+    include_tokens = [
+        "-I" + _root_path(root, rel, source, binary) for root, rel in (includes or ())
+    ]
+    isystem_tokens = []
+    for suffix in (isystem or ()):
+        isystem_tokens.extend(["-isystem", os.path.normpath(os.path.join(qt, suffix))])
+    flags = [token for token in EFFECTIVE_COMPILE if token != "-c"]
+    std_at = flags.index("-Wall")
+    flags = flags[:std_at] + [STD] + flags[std_at:]
+    return [
+        compiler,
+        *define_tokens,
+        *include_tokens,
+        *isystem_tokens,
+        *flags,
+        "-o",
+        relative + ".o",
+        "-c",
+        relative,
+    ]
+
+
 def is_source(token, relative, absolute):
     if token == relative or token == absolute:
         return True
@@ -593,6 +753,153 @@ def format_diff(actual, expected, prefix):
     return lines
 
 
+def _is_under(path, root):
+    try:
+        path_abs = os.path.realpath(path)
+        root_abs = os.path.realpath(root)
+        return os.path.commonpath([path_abs, root_abs]) == root_abs
+    except (ValueError, OSError):
+        return False
+
+
+def _include_inside(path, source, binary, directory):
+    if path == "" or directory == "":
+        return False
+    if os.path.isabs(path):
+        resolved = os.path.realpath(path)
+    else:
+        resolved = os.path.realpath(os.path.join(directory, path))
+    return _is_under(resolved, source) or _is_under(resolved, binary)
+
+
+def _path_under_root(path, root):
+    if path == "":
+        return False
+    path = os.path.normpath(path)
+    if not os.path.isabs(path):
+        path = os.path.join(root, path)
+    return _is_under(path, root)
+
+
+def _split_qt_isystem(path):
+    path = os.path.normpath(path)
+    suffixes = sorted(
+        (os.path.normpath(item) for item in ISYSTEM_SUFFIXES),
+        key=len,
+        reverse=True,
+    )
+    for suffix in suffixes:
+        if path == suffix:
+            return "", suffix
+        marker = os.sep + suffix
+        if path.endswith(marker):
+            return path[: -len(marker)], suffix
+    return None, None
+
+
+def _isystem_matches_db_prefix(path, db_qt_prefix):
+    path = os.path.normpath(path)
+    for suffix in ISYSTEM_SUFFIXES:
+        if path == os.path.normpath(os.path.join(db_qt_prefix, suffix)):
+            return True
+    return False
+
+
+def _define_allowed(token, source, binary):
+    if not token.startswith("-D"):
+        return False
+    body = token[2:]
+    if body in ALLOWED_DEFINES:
+        return True
+    for name, root in (
+        ("QT_TESTCASE_BUILDDIR", binary),
+        ("QT_TESTCASE_SOURCEDIR", source),
+    ):
+        prefix = name + "="
+        if not body.startswith(prefix):
+            continue
+        raw = body[len(prefix) :]
+        quoted = len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"'
+        if not quoted:
+            return False
+        return _path_under_root(raw[1:-1], root)
+    return False
+
+
+def generic_bookkeeping_failures(
+    book, relative, source, binary, directory, db_qt_prefix
+):
+    """Fail-closed compile-cmake tokens for TUs that are not in TU_SPEC."""
+    lines = []
+    prefix = "FAIL " + relative + " "
+    std_count = 0
+    pending_isystem = []
+    markdown_no_qt = relative.startswith("src/markdown/")
+    index = 0
+    while index < len(book):
+        token = book[index]
+        if token == STD:
+            std_count += 1
+            if std_count > 1:
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token.startswith("-std="):
+            lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token.startswith("-D"):
+            if markdown_no_qt and token.startswith("-DQT_"):
+                lines.append(prefix + "contains token " + token)
+            elif not _define_allowed(token, source, binary):
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if (
+            token.startswith("-I")
+            and not token.startswith("-include")
+            and not token.startswith("-imacros")
+        ):
+            if not _include_inside(token[2:], source, binary, directory):
+                lines.append(prefix + "contains token " + token)
+            index += 1
+            continue
+        if token == "-isystem" and index + 1 < len(book):
+            path = book[index + 1]
+            if markdown_no_qt:
+                lines.append(prefix + "contains token " + path)
+            elif db_qt_prefix == "__conflict__":
+                lines.append(prefix + "contains token " + path)
+            elif db_qt_prefix is not None:
+                if not _isystem_matches_db_prefix(path, db_qt_prefix):
+                    lines.append(prefix + "contains token " + path)
+            else:
+                pending_isystem.append(path)
+            index += 2
+            continue
+        lines.append(prefix + "contains token " + token)
+        index += 1
+    if db_qt_prefix is None and pending_isystem:
+        parsed = []
+        prefixes = set()
+        suffixes = set()
+        for path in pending_isystem:
+            found_prefix, suffix = _split_qt_isystem(path)
+            if found_prefix is None:
+                lines.append(prefix + "contains token " + path)
+                continue
+            parsed.append((found_prefix, suffix, path))
+            prefixes.add(found_prefix)
+            suffixes.add(suffix)
+        specific = {os.path.normpath(item) for item in ISYSTEM_QT_SPECIFIC_SUFFIXES}
+        if parsed and (len(prefixes) != 1 or not (suffixes & specific)):
+            for _found, _suffix, path in parsed:
+                lines.append(prefix + "contains token " + path)
+    if std_count == 0:
+        lines.append(prefix + "missing " + STD)
+    return lines
+
+
 def qt_prefix_from_book(tokens):
     """The Qt prefix implied by an -isystem path that ends in include/QtCore."""
     needle = "/include/QtCore"
@@ -613,18 +920,27 @@ def qt_prefix_from_book(tokens):
     return found
 
 
-def driver_failures(argv, relative, absolute, source, binary):
+def driver_failures(
+    argv, relative, absolute, source, binary, directory="", db_qt_prefix=None
+):
     lines = []
     pair = check_on("pair")
     book, rest, notes = classify(argv, relative, absolute, pair)
     lines.extend(notes)
     book = normalize_book(book)
     if check_on("compile-cmake"):
-        qt = qt_prefix_from_book(book)
-        if qt is None:
-            qt = "__qt_prefix_missing__"
-        expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
-        lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
+        if relative in TU_SPEC:
+            qt = qt_prefix_from_book(book)
+            if qt is None:
+                qt = "__qt_prefix_missing__"
+            expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
+            lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
+        else:
+            lines.extend(
+                generic_bookkeeping_failures(
+                    book, relative, source, binary, directory, db_qt_prefix
+                )
+            )
     if check_on("compile-effective"):
         lines.extend(format_diff(rest, EFFECTIVE_COMPILE, "FAIL " + relative + " "))
     return lines
@@ -773,7 +1089,36 @@ def _no_arguments(arguments, command):
     return False
 
 
-def entry_gates(entry, relative, absolute, source, binary):
+def derive_db_qt_prefix(commands, workspace):
+    """Qt prefix shared by TU_SPEC entries in the compile database, or None.
+
+    Conflicting prefixes return ``__conflict__`` so generic ``-isystem``
+    checks reject every path instead of falling back to standalone mode.
+    """
+    found = None
+    for entry in commands:
+        if not isinstance(entry, dict):
+            continue
+        relative, absolute = relative_path(entry, workspace)
+        if relative is None or relative not in TU_SPEC:
+            continue
+        arguments, command, _errors = parse_side(entry)
+        argv = arguments if arguments is not None else command
+        if not argv:
+            continue
+        book, _rest, _notes = classify(argv, relative, absolute, True)
+        book = normalize_book(book)
+        prefix = qt_prefix_from_book(book)
+        if prefix is None:
+            continue
+        if found is None:
+            found = prefix
+        elif found != prefix:
+            return "__conflict__"
+    return found
+
+
+def entry_gates(entry, relative, absolute, source, binary, db_qt_prefix=None):
     """Return (allowlist lines, cc1 lines). Empty means that gate passed."""
     allow = []
     cc1 = []
@@ -811,7 +1156,9 @@ def entry_gates(entry, relative, absolute, source, binary):
     if not isinstance(directory, str) or directory == "":
         directory = os.getcwd()
     for tokens in lists:
-        for line in driver_failures(tokens, relative, absolute, source, binary):
+        for line in driver_failures(
+            tokens, relative, absolute, source, binary, directory, db_qt_prefix
+        ):
             if line not in allow:
                 allow.append(line)
         cc1_notes, cc1_tokens = run_cc1(tokens, directory)
@@ -872,7 +1219,7 @@ def archive_failures(commands):
     return lines
 
 
-def executable_link_failures(name, command):
+def executable_link_failures(name, command, module_archives=()):
     prefix = "FAIL link " + name + " "
     if command is None:
         return [prefix + "missing link command"]
@@ -886,10 +1233,12 @@ def executable_link_failures(name, command):
         qt = "__qt_prefix_missing__"
     if not check_on("link"):
         return []
-    return format_diff(body, link_body(name, qt), prefix)
+    return format_diff(
+        body, link_body(name, qt, module_archives=module_archives), prefix
+    )
 
 
-def link_report(binary):
+def link_report(binary, expected=None):
     """Return (name, failure lines) for each pinned link.txt.
 
     An empty failure list means that link matched. The link check is skipped
@@ -897,6 +1246,7 @@ def link_report(binary):
     """
     if not check_on("link"):
         return []
+    module_archives = cimplenote_module_archives(expected or ())
     rows = []
     for name, relative in LINK_FILES:
         path = os.path.join(binary, relative)
@@ -912,7 +1262,8 @@ def link_report(binary):
         if len(commands) != 1:
             rows.append((name, [prefix + "missing link command"]))
             continue
-        rows.append((name, executable_link_failures(name, commands[0])))
+        archives = module_archives if name == "CimpleNote" else ()
+        rows.append((name, executable_link_failures(name, commands[0], archives)))
     return rows
 
 
@@ -935,7 +1286,15 @@ def is_project_translation_unit(relative):
     return relative.endswith(SOURCE_SUFFIXES)
 
 
-def check(db_path, workspace):
+def check(db_path, workspace, expected_dir=None):
+    if expected_dir is None:
+        expected_dir = default_expected_dir()
+    expected, pin_errors = load_expected_translation_units(expected_dir)
+    if pin_errors:
+        for line in pin_errors:
+            print(line, flush=True)
+        return 1
+
     workspace = os.path.abspath(workspace)
     binary = os.path.dirname(os.path.abspath(db_path))
     if not os.path.isfile(db_path):
@@ -953,7 +1312,8 @@ def check(db_path, workspace):
         print("FAIL empty compile database", flush=True)
         return 1
 
-    by_file = {path: [] for path in EXPECTED}
+    db_qt_prefix = derive_db_qt_prefix(commands, workspace)
+    by_file = {path: [] for path in expected}
     matched = 0
     unexpected = []
     seen_unexpected = set()
@@ -980,7 +1340,7 @@ def check(db_path, workspace):
     if matched == 0:
         print("FAIL no translation units matched", flush=True)
         failed = True
-    for path in EXPECTED:
+    for path in expected:
         entries = by_file[path]
         if not entries:
             print("FAIL " + path + " missing from compile database", flush=True)
@@ -990,7 +1350,9 @@ def check(db_path, workspace):
         allow_lines = []
         cc1_lines = []
         for entry in entries:
-            allow_part, cc1_part = entry_gates(entry, path, absolute, workspace, binary)
+            allow_part, cc1_part = entry_gates(
+                entry, path, absolute, workspace, binary, db_qt_prefix
+            )
             for line in allow_part:
                 if line not in allow_lines:
                     allow_lines.append(line)
@@ -1011,7 +1373,7 @@ def check(db_path, workspace):
             print("PASS " + path + " cc1", flush=True)
 
     if os.path.isfile(os.path.join(binary, "CMakeCache.txt")):
-        for name, link_lines in link_report(binary):
+        for name, link_lines in link_report(binary, expected):
             if link_lines:
                 for line in link_lines:
                     print(line, flush=True)
@@ -1025,8 +1387,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("db_path")
     parser.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", os.getcwd()))
+    parser.add_argument("--expected-dir", default=default_expected_dir())
     args = parser.parse_args()
-    return check(args.db_path, args.workspace)
+    return check(args.db_path, args.workspace, args.expected_dir)
 
 
 if __name__ == "__main__":
