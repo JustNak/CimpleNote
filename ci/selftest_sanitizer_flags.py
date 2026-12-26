@@ -38,6 +38,7 @@ TU = "src/app/main.cpp"
 OTHERS = ("src/app/MainWindow.cpp", "tests/tst_smoke.cpp")
 CORE_TU = "src/core/Doc.cpp"
 MD_TU = "src/markdown/Parser.cpp"
+APP_TUS = ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp")
 
 # cc1 tokens observed from clang++-18 -### for the planted driver flags.
 CC1_WITH_VPTR = (
@@ -143,24 +144,18 @@ def command_entry(workspace, tu, tokens):
     }
 
 
-def database(workspace, binary, main_tokens, extra_main=None):
-    entries = [
-        command_entry(
-            workspace,
-            "src/app/MainWindow.cpp",
-            good_tokens("src/app/MainWindow.cpp", workspace, binary),
-        )
-    ]
-    entries.append(command_entry(workspace, TU, main_tokens))
-    if extra_main is not None:
-        entries.append(extra_main)
-    entries.append(
-        command_entry(
-            workspace,
-            "tests/tst_smoke.cpp",
-            good_tokens("tests/tst_smoke.cpp", workspace, binary),
-        )
-    )
+def database(workspace, binary, main_tokens, extra_main=None, main_entry=None):
+    entries = []
+    for tu in APP_TUS:
+        if tu == TU:
+            if main_entry is not None:
+                entries.append(main_entry)
+            else:
+                entries.append(command_entry(workspace, TU, main_tokens))
+            if extra_main is not None:
+                entries.append(extra_main)
+            continue
+        entries.append(command_entry(workspace, tu, good_tokens(tu, workspace, binary)))
     return entries
 
 
@@ -188,11 +183,13 @@ def _gate_rows(path, fail_lines):
 
 
 def framed(main_lines):
-    return (
-        _gate_rows("src/app/MainWindow.cpp", [])
-        + _gate_rows(TU, main_lines)
-        + _gate_rows("tests/tst_smoke.cpp", [])
-    )
+    rows = []
+    for path in APP_TUS:
+        if path == TU:
+            rows.extend(_gate_rows(path, main_lines))
+        else:
+            rows.extend(_gate_rows(path, []))
+    return rows
 
 
 def missing_sanitizers(names):
@@ -469,14 +466,8 @@ def _write_link_tree(binary, qt, extra=None, module_archives=()):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if name == "cimplenote_window":
             lines = [
-                " ".join([
-                    "/usr/bin/llvm-ar-18",
-                    "qc",
-                    "libcimplenote_window.a",
-                    "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
-                    "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
-                ]),
-                "/usr/bin/llvm-ranlib-18 libcimplenote_window.a",
+                " ".join(["/usr/bin/" + checker.ARCHIVE_TOOLS[0], *checker.ARCHIVE_BODIES[0]]),
+                " ".join(["/usr/bin/" + checker.ARCHIVE_TOOLS[1], *checker.ARCHIVE_BODIES[1]]),
             ]
         else:
             archives = module_archives if name == "CimpleNote" else ()
@@ -547,6 +538,7 @@ def main():
         tus, pin_errors = checker.load_expected_translation_units(expected_dir)
         expected_union = [
             "src/app/MainWindow.cpp",
+            "src/app/Theme.cpp",
             "src/app/main.cpp",
             "src/core/Document.cpp",
             "src/storage/FileLoader.cpp",
@@ -556,6 +548,7 @@ def main():
             "tests/tst_perf_startup.cpp",
             "tests/tst_smoke.cpp",
             "tests/tst_storage.cpp",
+            "tests/tst_theme.cpp",
         ]
         missing_app = [path for path in APP_TUS if path not in tus]
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -791,19 +784,7 @@ def main():
         path = write_db(
             directory,
             "command-dirtier-than-arguments",
-            [
-                command_entry(
-                    workspace,
-                    "src/app/MainWindow.cpp",
-                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
-                ),
-                both,
-                command_entry(
-                    workspace,
-                    "tests/tst_smoke.cpp",
-                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
-                ),
-            ],
+            database(workspace, binary, clean, main_entry=both),
         )
         fixtures.append((
             "command-dirtier-than-arguments",
@@ -824,19 +805,7 @@ def main():
         path = write_db(
             directory,
             "arguments-do-not-parse",
-            [
-                command_entry(
-                    workspace,
-                    "src/app/MainWindow.cpp",
-                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
-                ),
-                bad_arguments,
-                command_entry(
-                    workspace,
-                    "tests/tst_smoke.cpp",
-                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
-                ),
-            ],
+            database(workspace, binary, good_tokens(TU, workspace, binary), main_entry=bad_arguments),
         )
         fixtures.append((
             "arguments-do-not-parse",
@@ -852,19 +821,7 @@ def main():
         path = write_db(
             directory,
             "command-does-not-parse",
-            [
-                command_entry(
-                    workspace,
-                    "src/app/MainWindow.cpp",
-                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
-                ),
-                bad_command,
-                command_entry(
-                    workspace,
-                    "tests/tst_smoke.cpp",
-                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
-                ),
-            ],
+            database(workspace, binary, good_tokens(TU, workspace, binary), main_entry=bad_command),
         )
         fixtures.append((
             "command-does-not-parse",
@@ -880,19 +837,7 @@ def main():
         path = write_db(
             directory,
             "no-arguments",
-            [
-                command_entry(
-                    workspace,
-                    "src/app/MainWindow.cpp",
-                    good_tokens("src/app/MainWindow.cpp", workspace, binary),
-                ),
-                no_args,
-                command_entry(
-                    workspace,
-                    "tests/tst_smoke.cpp",
-                    good_tokens("tests/tst_smoke.cpp", workspace, binary),
-                ),
-            ],
+            database(workspace, binary, good_tokens(TU, workspace, binary), main_entry=no_args),
         )
         fixtures.append((
             "no-arguments",
@@ -914,9 +859,7 @@ def main():
             path,
             [
                 "FAIL src/extra.cpp is not in the expected translation unit list",
-                *_gate_rows("src/app/MainWindow.cpp", []),
-                *_gate_rows("src/app/main.cpp", []),
-                *_gate_rows("tests/tst_smoke.cpp", []),
+                *framed([]),
             ],
             True,
         ))
@@ -971,17 +914,16 @@ def main():
             database(workspace, link_dir, good_tokens(TU, workspace, link_dir)),
         )
         _write_link_tree(link_dir, QT, extra="-Wl,--as-needed")
+        link_extra_expected = list(framed([]))
+        for link_name, _relative in checker.LINK_FILES:
+            if link_name == "CimpleNote":
+                link_extra_expected.append("FAIL link CimpleNote contains token -Wl,--as-needed")
+            else:
+                link_extra_expected.append("PASS link " + link_name + " allowlist")
         fixtures.append((
             "link-extra",
             link_db,
-            [
-                *_gate_rows("src/app/MainWindow.cpp", []),
-                *_gate_rows("src/app/main.cpp", []),
-                *_gate_rows("tests/tst_smoke.cpp", []),
-                "PASS link cimplenote_window allowlist",
-                "FAIL link CimpleNote contains token -Wl,--as-needed",
-                "PASS link tst_smoke allowlist",
-            ],
+            link_extra_expected,
             True,
         ))
 
@@ -1026,6 +968,7 @@ def main():
                 "PASS link cimplenote_window allowlist",
                 "PASS link CimpleNote allowlist",
                 "PASS link tst_smoke allowlist",
+                "PASS link tst_theme allowlist",
             ],
             False,
             core_pass_pins,
@@ -1059,6 +1002,7 @@ def main():
                 "PASS link cimplenote_window allowlist",
                 "FAIL link CimpleNote contains token " + core_archive,
                 "PASS link tst_smoke allowlist",
+                "PASS link tst_theme allowlist",
             ],
             True,
         ))
@@ -1269,10 +1213,19 @@ def main():
             wrong_qt_dir,
         ))
 
+        app_only_pins, _ = write_expected_dir(
+            os.path.join(directory, "app-only-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+            },
+        )
+
         killed = 0
         mutants = []
         for item in fixtures:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
+            if expected_dir is None:
+                expected_dir = app_only_pins
             code, actual, stderr = run_checker(
                 path, workspace, expected_dir=pins_for(expected_dir)
             )
@@ -1300,6 +1253,8 @@ def main():
             still = 0
             for item in fixtures:
                 name, path, expected, must_fail, expected_dir = unpack_case(item)
+                if expected_dir is None:
+                    expected_dir = app_only_pins
                 code, actual, stderr = run_checker(
                     path, workspace, env, expected_dir=pins_for(expected_dir)
                 )
@@ -1335,13 +1290,8 @@ def main():
         else:
             for path in real_tus:
                 expected.extend(_gate_rows(path, []))
-            expected.extend(
-                [
-                    "PASS link cimplenote_window allowlist",
-                    "PASS link CimpleNote allowlist",
-                    "PASS link tst_smoke allowlist",
-                ]
-            )
+            for link_name, _relative in checker.LINK_FILES:
+                expected.append("PASS link " + link_name + " allowlist")
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)
         else:
