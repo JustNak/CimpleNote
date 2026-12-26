@@ -8,6 +8,11 @@ class Theme
 public:
     static QPalette paletteFor(Qt::ColorScheme scheme);
     static void apply(Qt::ColorScheme scheme);
+
+    static QColor frameBg(const QPalette &palette);
+    static QColor sidebarBg(const QPalette &palette);
+    static QColor surfaceBg(const QPalette &palette);
+    static QColor surfaceBorder(const QPalette &palette);
 };
 
 #endif

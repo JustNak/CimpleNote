@@ -2,6 +2,7 @@
 
 #include "Icons.h"
 #include "TabButton.h"
+#include "Theme.h"
 #include "../core/Document.h"
 #include "../storage/FileLoader.h"
 #include "../storage/SafeWrite.h"
@@ -9,6 +10,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QChildEvent>
 #include <QCloseEvent>
 #include <QColor>
 #include <QCursor>
@@ -29,11 +31,15 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPaintEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QRegion>
 #include <QResizeEvent>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -114,8 +120,129 @@ public:
         setObjectName(QStringLiteral("titleRow"));
         setFixedHeight(titleRowHeight());
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setAutoFillBackground(true);
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
     }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::frameBg(palette()));
+    }
+};
+
+class Shell : public QWidget
+{
+public:
+    explicit Shell(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("shell"));
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
+        setAttribute(Qt::WA_StyledBackground, false);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::frameBg(palette()));
+    }
+};
+
+class PanelClip : public QWidget
+{
+public:
+    explicit PanelClip(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAutoFillBackground(false);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF bounds = QRectF(rect());
+        QPainterPath corners;
+        corners.setFillRule(Qt::OddEvenFill);
+        corners.addRect(bounds);
+        corners.addRoundedRect(bounds, 10.0, 10.0);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Theme::frameBg(palette()));
+        painter.drawPath(corners);
+
+        QPen pen(Theme::surfaceBorder(palette()));
+        pen.setWidthF(1.0);
+        pen.setJoinStyle(Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5);
+    }
+};
+
+class FloatingPanel : public QWidget
+{
+public:
+    enum class Fill {
+        Sidebar,
+        Surface
+    };
+
+    FloatingPanel(Fill fill, const QString &name, QWidget *parent)
+        : QWidget(parent)
+        , m_fill(fill)
+    {
+        setObjectName(name);
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
+        m_clip = new PanelClip(this);
+        m_clip->raise();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.fillRect(rect(), Theme::frameBg(palette()));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(m_fill == Fill::Sidebar ? Theme::sidebarBg(palette())
+                                                 : Theme::surfaceBg(palette()));
+        painter.drawRoundedRect(QRectF(rect()), 10.0, 10.0);
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        m_clip->setGeometry(rect());
+        m_clip->raise();
+    }
+
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        m_clip->raise();
+    }
+
+    bool event(QEvent *event) override
+    {
+        const bool handled = QWidget::event(event);
+        if (m_clip != nullptr
+            && (event->type() == QEvent::ChildAdded || event->type() == QEvent::ChildPolished)) {
+            m_clip->raise();
+        }
+        return handled;
+    }
+
+private:
+    Fill m_fill;
+    PanelClip *m_clip = nullptr;
 };
 
 class DragRegion : public QWidget
@@ -541,8 +668,7 @@ void MainWindow::setupWindowChrome()
 
 void MainWindow::setupShell()
 {
-    m_shell = new QWidget(this);
-    m_shell->setObjectName(QStringLiteral("shell"));
+    m_shell = new Shell(this);
     auto *root = new QVBoxLayout(m_shell);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
@@ -591,12 +717,12 @@ void MainWindow::setupShell()
 
     auto *content = new QWidget(m_shell);
     content->setObjectName(QStringLiteral("contentRow"));
+    content->setAutoFillBackground(false);
     auto *contentRow = new QHBoxLayout(content);
-    contentRow->setContentsMargins(0, 0, 0, 0);
-    contentRow->setSpacing(0);
+    contentRow->setContentsMargins(8, 4, 8, 8);
+    contentRow->setSpacing(8);
 
-    m_sidebar = new QWidget(content);
-    m_sidebar->setObjectName(QStringLiteral("sidebar"));
+    m_sidebar = new FloatingPanel(FloatingPanel::Fill::Sidebar, QStringLiteral("sidebar"), content);
     m_sidebar->setFixedWidth(220);
     m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     m_sidebar->setVisible(false);
@@ -630,10 +756,19 @@ void MainWindow::setupShell()
         m_tabBar->setCurrentIndex(listRow);
     });
 
-    m_editorStack = new QStackedWidget(content);
+    m_editorSurface = new FloatingPanel(FloatingPanel::Fill::Surface,
+                                        QStringLiteral("editorSurface"),
+                                        content);
+    m_editorSurface->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    auto *surfaceLayout = new QVBoxLayout(m_editorSurface);
+    surfaceLayout->setContentsMargins(1, 1, 1, 1);
+    surfaceLayout->setSpacing(0);
+    m_editorStack = new QStackedWidget(m_editorSurface);
     m_editorStack->setObjectName(QStringLiteral("editorStack"));
+    m_editorStack->setAutoFillBackground(false);
+    surfaceLayout->addWidget(m_editorStack);
     contentRow->addWidget(m_sidebar);
-    contentRow->addWidget(m_editorStack, 1);
+    contentRow->addWidget(m_editorSurface, 1);
     root->addWidget(titleRow);
     root->addWidget(content, 1);
     setCentralWidget(m_shell);
@@ -895,12 +1030,16 @@ QPlainTextEdit *MainWindow::createEditor()
 {
     auto *page = new QWidget;
     page->setObjectName(QStringLiteral("editorPage"));
+    page->setAutoFillBackground(false);
     auto *pageLayout = new QVBoxLayout(page);
     pageLayout->setContentsMargins(32, 28, 32, 28);
     pageLayout->setSpacing(0);
     auto *editor = new QPlainTextEdit(page);
     editor->setObjectName(QStringLiteral("editor"));
     editor->setFrameStyle(QFrame::NoFrame);
+    editor->setAutoFillBackground(false);
+    editor->viewport()->setAutoFillBackground(false);
+    editor->viewport()->setAttribute(Qt::WA_NoSystemBackground, true);
     editor->setPlaceholderText(QString());
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPixelSize(14);

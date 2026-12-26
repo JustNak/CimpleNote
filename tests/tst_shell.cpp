@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeySequence>
@@ -25,6 +26,7 @@
 #include <QPoint>
 #include <QRegion>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -218,38 +220,120 @@ void assertActiveTabPill(QWidget &window, Qt::ColorScheme scheme)
              qPrintable(QStringLiteral("pill fill %1 want %2").arg(pillPx.name(), light.name())));
 }
 
+void assertFloatingGeometry(QWidget &window)
+{
+    auto *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY(shell != nullptr);
+    QVERIFY(titleRow != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(surface != nullptr);
+    QVERIFY(menuButton != nullptr);
+
+    const int top = titleRow->height() + 4;
+    const int panelH = shell->height() - top - 8;
+    const int clientW = shell->width();
+    QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).y(), top);
+    QCOMPARE(surface->height(), panelH);
+    if (sidebar->isVisible()) {
+        QCOMPARE(sidebar->mapTo(shell, QPoint(0, 0)), QPoint(8, top));
+        QCOMPARE(sidebar->width(), 220);
+        QCOMPARE(sidebar->height(), panelH);
+        QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 236);
+        QCOMPARE(surface->width(), clientW - 244);
+#ifndef Q_OS_MACOS
+        QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), 8);
+        QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), sidebar->mapTo(shell, QPoint(0, 0)).x());
+#endif
+    } else {
+        QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 8);
+        QCOMPARE(surface->width(), clientW - 16);
+    }
+}
+
+void assertNoTitleRowDivider(QWidget &window, Qt::ColorScheme scheme)
+{
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    auto *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
+    QVERIFY(titleRow != nullptr);
+    QVERIFY(shell != nullptr);
+    const QPalette palette = Theme::paletteFor(scheme);
+    const QColor mid = palette.color(QPalette::Mid);
+    const QColor midlight = palette.color(QPalette::Midlight);
+    const QImage image = window.grab().toImage();
+    QVERIFY2(!image.isNull(), "FAIL grab for titleRow divider scan");
+    const qreal dpr = image.devicePixelRatio();
+    const QPoint origin = titleRow->mapTo(&window, QPoint(0, titleRow->height()));
+    const int y = origin.y();
+    int hits = 0;
+    const int x0 = 8;
+    const int x1 = qMax(x0 + 1, shell->width() - 8);
+    for (int x = x0; x < x1; ++x) {
+        const int px = qBound(0, qRound(static_cast<qreal>(x) * dpr), image.width() - 1);
+        const int py = qBound(0, qRound(static_cast<qreal>(y) * dpr), image.height() - 1);
+        const QColor pixel = image.pixelColor(px, py);
+        if (colorNear(pixel, mid, 8) || colorNear(pixel, midlight, 8)) {
+            ++hits;
+        }
+    }
+    QVERIFY2(hits < 4,
+             qPrintable(QStringLiteral("full-width Mid/Midlight line under titleRow hits=%1").arg(hits)));
+}
+
 void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 {
     const bool dark = scheme == Qt::ColorScheme::Dark;
     const QPalette palette = Theme::paletteFor(scheme);
-    const QColor base = palette.color(QPalette::Base);
-    const QColor alternate = palette.color(QPalette::AlternateBase);
+    const QColor frame = Theme::frameBg(palette);
+    const QColor surfaceFill = Theme::surfaceBg(palette);
+    const QColor alternate = Theme::sidebarBg(palette);
     auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
     auto *drag = window.findChild<QWidget *>(QStringLiteral("dragRegion"));
     auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     auto *page = editor != nullptr ? editor->parentWidget() : nullptr;
     auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
     QVERIFY(titleRow != nullptr);
     QVERIFY(drag != nullptr);
     QVERIFY(editor != nullptr);
     QVERIFY(page != nullptr);
     QVERIFY(sidebar != nullptr);
+    QVERIFY(surface != nullptr);
+    assertFloatingGeometry(window);
 
     const QColor titlePx = sampleWindowPixel(window, drag, QPoint(qMax(4, drag->width() / 2), qMax(4, drag->height() / 2)));
     const QColor editorPx = sampleWindowPixel(window, page, QPoint(12, 20));
     qInfo().noquote() << (dark ? "dark" : "light") << "titleRow" << titlePx.name() << "luma" << qGray(titlePx.rgb());
     qInfo().noquote() << (dark ? "dark" : "light") << "editor" << editorPx.name() << "luma" << qGray(editorPx.rgb());
-    QVERIFY2(colorNear(titlePx, base, 8),
-             qPrintable(QStringLiteral("titleRow pixel %1 want %2").arg(titlePx.name(), base.name())));
-    QVERIFY2(colorNear(editorPx, base, 8),
-             qPrintable(QStringLiteral("editor pixel %1 want %2").arg(editorPx.name(), base.name())));
+    QVERIFY2(colorNear(titlePx, frame, 8),
+             qPrintable(QStringLiteral("titleRow pixel %1 want frame %2").arg(titlePx.name(), frame.name())));
+    QVERIFY2(colorNear(editorPx, surfaceFill, 8),
+             qPrintable(QStringLiteral("editor pixel %1 want surface %2").arg(editorPx.name(), surfaceFill.name())));
     if (dark) {
         QVERIFY2(qGray(titlePx.rgb()) < 48, "FAIL titleRow stayed light after Dark apply");
         QVERIFY2(qGray(editorPx.rgb()) < 48, "FAIL editor canvas stayed light after Dark apply");
     } else {
-        QVERIFY2(qGray(titlePx.rgb()) > 220, "FAIL titleRow stayed dark after Light apply");
         QVERIFY2(qGray(editorPx.rgb()) > 220, "FAIL editor canvas stayed dark after Light apply");
     }
+
+    const int midY = qMax(12, surface->height() / 2);
+    const int midX = qMax(12, surface->width() / 2);
+    const QColor leftOfSurface = sampleWindowPixel(window, surface, QPoint(-2, midY));
+    const QColor aboveSurface = sampleWindowPixel(window, surface, QPoint(midX, -2));
+    const QColor belowSurface = sampleWindowPixel(window, surface, QPoint(midX, surface->height() + 1));
+    QVERIFY2(colorNear(leftOfSurface, frame, 8),
+             qPrintable(QStringLiteral("frame left of editorSurface %1 want %2")
+                            .arg(leftOfSurface.name(), frame.name())));
+    QVERIFY2(colorNear(aboveSurface, frame, 8),
+             qPrintable(QStringLiteral("frame above editorSurface %1 want %2")
+                            .arg(aboveSurface.name(), frame.name())));
+    QVERIFY2(colorNear(belowSurface, frame, 8),
+             qPrintable(QStringLiteral("frame below editorSurface %1 want %2")
+                            .arg(belowSurface.name(), frame.name())));
+    assertNoTitleRowDivider(window, scheme);
     assertActiveTabPill(window, scheme);
 
     if (!sidebar->isVisible()) {
@@ -265,6 +349,18 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
     } else {
         QVERIFY2(qGray(sidebarPx.rgb()) > 220, "FAIL sidebar stayed dark after Light apply");
     }
+    const int sideMidY = qMax(12, sidebar->height() / 2);
+    const QColor leftOfSidebar = sampleWindowPixel(window, sidebar, QPoint(-2, sideMidY));
+    const QColor aboveSidebar = sampleWindowPixel(window, sidebar, QPoint(110, -2));
+    const QColor gutter = sampleWindowPixel(window, sidebar, QPoint(sidebar->width() + 4, sideMidY));
+    QVERIFY2(colorNear(leftOfSidebar, frame, 8),
+             qPrintable(QStringLiteral("frame left of sidebar %1 want %2")
+                            .arg(leftOfSidebar.name(), frame.name())));
+    QVERIFY2(colorNear(aboveSidebar, frame, 8),
+             qPrintable(QStringLiteral("frame above sidebar %1 want %2")
+                            .arg(aboveSidebar.name(), frame.name())));
+    QVERIFY2(colorNear(gutter, frame, 8),
+             qPrintable(QStringLiteral("frame gutter %1 want %2").arg(gutter.name(), frame.name())));
 }
 
 } // namespace
@@ -326,6 +422,7 @@ private slots:
     void linuxDesktopChrome();
     void saveWriteFailure();
     void mouseClickSwitchesTab();
+    void hidpiTabGlyphNotCropped();
 };
 
 void ShellTest::initTestCase()
@@ -494,9 +591,22 @@ void ShellTest::sizesAndElide()
     auto *sidebar = content->findChild<QWidget *>(QStringLiteral("sidebar"));
     QVERIFY(sidebar != nullptr);
     QVERIFY(!sidebar->isVisible());
-    auto *stack = content->findChild<QStackedWidget *>(QStringLiteral("editorStack"));
+    auto *surface = content->findChild<QWidget *>(QStringLiteral("editorSurface"));
+    QVERIFY(surface != nullptr);
+    QCOMPARE(surface->objectName(), QStringLiteral("editorSurface"));
+    auto *stack = surface->findChild<QStackedWidget *>(QStringLiteral("editorStack"));
     QVERIFY(stack != nullptr);
     QCOMPARE(stack->objectName(), QStringLiteral("editorStack"));
+    QCOMPARE(stack->parentWidget(), surface);
+    assertFloatingGeometry(window);
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(sidebar->isVisible());
+    assertFloatingGeometry(window);
+    QTest::mouseClick(menuButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!sidebar->isVisible());
+    assertFloatingGeometry(window);
 
     auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
@@ -1247,6 +1357,88 @@ void ShellTest::mouseClickSwitchesTab()
     QCOMPARE(visible->toPlainText(), QStringLiteral("alpha"));
     QCOMPARE(sidebarList->currentRow(), 0);
     QCOMPARE(window.windowTitle(), QStringLiteral("alpha - CimpleNote"));
+}
+
+void ShellTest::hidpiTabGlyphNotCropped()
+{
+    qreal dpr = 1.0;
+    if (QScreen *screen = QGuiApplication::primaryScreen()) {
+        dpr = screen->devicePixelRatio();
+    }
+    if (dpr < 1.5) {
+        QSKIP("QT_SCALE_FACTOR=2 required to prove the 12x12 close glyph is not cropped");
+    }
+
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(newTabButton != nullptr);
+
+    QTest::keyClicks(editorAt(window, 0), QStringLiteral("hovered"));
+    QTest::mouseClick(newTabButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 2);
+    QCOMPARE(tabBar->currentIndex(), 1);
+
+    TabButton *hovered = tabButtonAt(tabBar, 0);
+    TabButton *activeClean = tabButtonAt(tabBar, 1);
+    QVERIFY(hovered != nullptr);
+    QVERIFY(activeClean != nullptr);
+    QCOMPARE(activeClean->markerState(), QStringLiteral("x"));
+
+    auto countInk = [](const QImage &image, int x0, int y0, int x1, int y1) {
+        int n = 0;
+        const int xMax = qMin(x1, image.width());
+        const int yMax = qMin(y1, image.height());
+        for (int y = qMax(0, y0); y < yMax; ++y) {
+            for (int x = qMax(0, x0); x < xMax; ++x) {
+                if (qAlpha(image.pixel(x, y)) > 40) {
+                    ++n;
+                }
+            }
+        }
+        return n;
+    };
+
+    auto assertFullX = [&](QWidget *button, const QString &fileName, const char *label) {
+        QVERIFY(button != nullptr);
+        const QImage image = button->grab().toImage();
+        QVERIFY2(!image.isNull(), label);
+        const QString directory = artifactDirectory();
+        QVERIFY2(QDir().mkpath(directory), "FAIL could not create the shell grab directory");
+        const QString path = QDir(directory).filePath(fileName);
+        QVERIFY2(image.save(path, "PNG"), "FAIL could not save HiDPI glyph PNG");
+        const int origin = qRound(2.0 * dpr);
+        const int size = qRound(12.0 * dpr);
+        const int mid = origin + size / 2;
+        const int end = origin + size;
+        const int tl = countInk(image, origin, origin, mid, mid);
+        const int tr = countInk(image, mid, origin, end, mid);
+        const int bl = countInk(image, origin, mid, mid, end);
+        const int br = countInk(image, mid, mid, end, end);
+        qInfo().noquote() << label << "dpr" << dpr << "image" << image.size() << "quads" << tl << tr
+                          << bl << br;
+        QVERIFY2(tl > 8 && tr > 8 && bl > 8 && br > 8,
+                 qPrintable(QStringLiteral("%1 glyph cropped tl=%2 tr=%3 bl=%4 br=%5")
+                                .arg(QLatin1String(label))
+                                .arg(tl)
+                                .arg(tr)
+                                .arg(bl)
+                                .arg(br)));
+    };
+
+    QCOMPARE(activeClean->markerState(), QStringLiteral("x"));
+    assertFullX(activeClean, QStringLiteral("tst_shell_hidpi_active_x.png"), "active clean tab x");
+
+    QTest::mouseMove(hovered, QPoint(8, 8));
+    QCoreApplication::processEvents();
+    QCOMPARE(hovered->markerState(), QStringLiteral("x-on-mid"));
+    assertFullX(hovered, QStringLiteral("tst_shell_hidpi_hover_x.png"), "hovered tab x");
 }
 
 QTEST_MAIN(ShellTest)

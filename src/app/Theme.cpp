@@ -112,6 +112,30 @@ QPalette Theme::paletteFor(Qt::ColorScheme scheme)
     return makePalette(false);
 }
 
+QColor Theme::frameBg(const QPalette &palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    const QColor base = palette.color(QPalette::Base);
+    return window.lightness() <= base.lightness() ? window : base;
+}
+
+QColor Theme::sidebarBg(const QPalette &palette)
+{
+    return palette.color(QPalette::AlternateBase);
+}
+
+QColor Theme::surfaceBg(const QPalette &palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    const QColor base = palette.color(QPalette::Base);
+    return window.lightness() >= base.lightness() ? window : base;
+}
+
+QColor Theme::surfaceBorder(const QPalette &palette)
+{
+    return palette.color(QPalette::Midlight);
+}
+
 void Theme::apply(Qt::ColorScheme scheme)
 {
     QApplication *app = qApp;

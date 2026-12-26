@@ -52,35 +52,74 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 {
     const bool dark = scheme == Qt::ColorScheme::Dark;
     const QPalette palette = Theme::paletteFor(scheme);
-    const QColor base = palette.color(QPalette::Base);
-    const QColor alternate = palette.color(QPalette::AlternateBase);
+    const QColor frame = Theme::frameBg(palette);
+    const QColor surfaceFill = Theme::surfaceBg(palette);
+    const QColor alternate = Theme::sidebarBg(palette);
     auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
     auto *drag = window.findChild<QWidget *>(QStringLiteral("dragRegion"));
     auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     auto *page = editor != nullptr ? editor->parentWidget() : nullptr;
     auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
     auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
     QVERIFY(titleRow != nullptr);
     QVERIFY(drag != nullptr);
     QVERIFY(editor != nullptr);
     QVERIFY(page != nullptr);
     QVERIFY(sidebar != nullptr);
+    QVERIFY(surface != nullptr);
     QVERIFY(menuButton != nullptr);
 
     const QColor titlePx = sampleWindowPixel(window, drag, QPoint(qMax(4, drag->width() / 2), qMax(4, drag->height() / 2)));
     const QColor editorPx = sampleWindowPixel(window, page, QPoint(12, 20));
     qInfo().noquote() << (dark ? "dark" : "light") << "titleRow" << titlePx.name() << "luma" << qGray(titlePx.rgb());
     qInfo().noquote() << (dark ? "dark" : "light") << "editor" << editorPx.name() << "luma" << qGray(editorPx.rgb());
-    QVERIFY2(colorNear(titlePx, base, 8),
-             qPrintable(QStringLiteral("titleRow pixel %1 want %2").arg(titlePx.name(), base.name())));
-    QVERIFY2(colorNear(editorPx, base, 8),
-             qPrintable(QStringLiteral("editor pixel %1 want %2").arg(editorPx.name(), base.name())));
+    QVERIFY2(colorNear(titlePx, frame, 8),
+             qPrintable(QStringLiteral("titleRow pixel %1 want frame %2").arg(titlePx.name(), frame.name())));
+    QVERIFY2(colorNear(editorPx, surfaceFill, 8),
+             qPrintable(QStringLiteral("editor pixel %1 want surface %2").arg(editorPx.name(), surfaceFill.name())));
     if (dark) {
         QVERIFY2(qGray(titlePx.rgb()) < 48, "FAIL titleRow stayed light after Dark apply");
         QVERIFY2(qGray(editorPx.rgb()) < 48, "FAIL editor canvas stayed light after Dark apply");
     } else {
-        QVERIFY2(qGray(titlePx.rgb()) > 220, "FAIL titleRow stayed dark after Light apply");
         QVERIFY2(qGray(editorPx.rgb()) > 220, "FAIL editor canvas stayed dark after Light apply");
+    }
+
+    const int midY = qMax(12, surface->height() / 2);
+    const int midX = qMax(12, surface->width() / 2);
+    const QColor leftOfSurface = sampleWindowPixel(window, surface, QPoint(-2, midY));
+    const QColor aboveSurface = sampleWindowPixel(window, surface, QPoint(midX, -2));
+    QVERIFY2(colorNear(leftOfSurface, frame, 8),
+             qPrintable(QStringLiteral("frame left of editorSurface %1 want %2")
+                            .arg(leftOfSurface.name(), frame.name())));
+    QVERIFY2(colorNear(aboveSurface, frame, 8),
+             qPrintable(QStringLiteral("frame above editorSurface %1 want %2")
+                            .arg(aboveSurface.name(), frame.name())));
+
+    {
+        const QImage image = window.grab().toImage();
+        QVERIFY2(!image.isNull(), "FAIL grab for titleRow divider scan");
+        const qreal dpr = image.devicePixelRatio();
+        const QColor mid = palette.color(QPalette::Mid);
+        const QColor midlight = palette.color(QPalette::Midlight);
+        const int y = titleRow->mapTo(&window, QPoint(0, titleRow->height())).y();
+        int hits = 0;
+        const int x1 = qMax(9, window.width() - 8);
+        for (int x = 8; x < x1; ++x) {
+            const int px = qBound(0, qRound(static_cast<qreal>(x) * dpr), image.width() - 1);
+            const int py = qBound(0, qRound(static_cast<qreal>(y) * dpr), image.height() - 1);
+            const QColor pixel = image.pixelColor(px, py);
+            if (colorNear(pixel, mid, 8) || colorNear(pixel, midlight, 8)) {
+                ++hits;
+            }
+        }
+        QVERIFY2(hits < 4,
+                 qPrintable(QStringLiteral("full-width Mid/Midlight line under titleRow hits=%1")
+                                .arg(hits)));
+    }
+
+    if (!sidebar->isVisible()) {
+        QCOMPARE(surface->mapTo(&window, QPoint(0, 0)).x(), 8);
     }
 
     auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
@@ -110,6 +149,17 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
     } else {
         QVERIFY2(qGray(sidebarPx.rgb()) > 220, "FAIL sidebar stayed dark after Light apply");
     }
+    QCOMPARE(sidebar->mapTo(&window, QPoint(0, 0)).x(), 8);
+    QCOMPARE(surface->mapTo(&window, QPoint(0, 0)).x(), 236);
+#ifndef Q_OS_MACOS
+    QCOMPARE(menuButton->mapTo(&window, QPoint(0, 0)).x(), 8);
+    QCOMPARE(menuButton->mapTo(&window, QPoint(0, 0)).x(), sidebar->mapTo(&window, QPoint(0, 0)).x());
+#endif
+    const QColor leftOfSidebar =
+        sampleWindowPixel(window, sidebar, QPoint(-2, qMax(12, sidebar->height() / 2)));
+    QVERIFY2(colorNear(leftOfSidebar, frame, 8),
+             qPrintable(QStringLiteral("frame left of sidebar %1 want %2")
+                            .arg(leftOfSidebar.name(), frame.name())));
     if (restoreHidden) {
         QTest::mouseClick(menuButton, Qt::LeftButton);
         QCoreApplication::processEvents();

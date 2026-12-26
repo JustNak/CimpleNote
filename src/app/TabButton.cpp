@@ -133,7 +133,7 @@ void TabButton::paintEvent(QPaintEvent *)
             palette().color(QPalette::Active, QPalette::ButtonText));
         const qreal x = (width() - 12) / 2.0;
         const qreal y = (height() - 12) / 2.0;
-        painter.drawPixmap(QRectF(x, y, 12, 12), glyph, QRectF(QPointF(0, 0), QSizeF(glyph.size()) / glyph.devicePixelRatio()));
+        painter.drawPixmap(QRectF(x, y, 12, 12), glyph, QRectF());
         return;
     }
 
@@ -152,7 +152,7 @@ void TabButton::paintEvent(QPaintEvent *)
         palette().color(QPalette::Active, QPalette::ButtonText));
     const qreal x = (width() - 12) / 2.0;
     const qreal y = (height() - 12) / 2.0;
-    painter.drawPixmap(QRectF(x, y, 12, 12), glyph, QRectF(QPointF(0, 0), QSizeF(glyph.size()) / glyph.devicePixelRatio()));
+    painter.drawPixmap(QRectF(x, y, 12, 12), glyph, QRectF());
 }
 
 void TabButton::enterEvent(QEnterEvent *event)

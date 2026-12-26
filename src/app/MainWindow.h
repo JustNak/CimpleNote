@@ -97,6 +97,7 @@ private:
     QWidget *m_dragRegion = nullptr;
     QWidget *m_resizeFrame = nullptr;
     QWidget *m_sidebar = nullptr;
+    QWidget *m_editorSurface = nullptr;
     QListWidget *m_sidebarList = nullptr;
     QTabBar *m_tabBar = nullptr;
     QStackedWidget *m_editorStack = nullptr;

@@ -1,8 +1,5 @@
-QWidget#shell,
-QWidget#titleRow,
-QWidget#contentRow,
-QStackedWidget#editorStack {
-    background: palette(base);
+QWidget#contentRow {
+    background: transparent;
     border: none;
 }
 
@@ -65,12 +62,6 @@ QToolButton#menuButton::menu-indicator {
     image: none;
     width: 0px;
     height: 0px;
-}
-
-QWidget#sidebar {
-    background: palette(alternate-base);
-    border: none;
-    border-right: 1px solid palette(mid);
 }
 
 QWidget#sidebar QLabel {
@@ -157,6 +148,5 @@ QToolTip {
 
 QPlainTextEdit#editor {
     border: none;
-    background: palette(base);
     color: palette(text);
 }
