@@ -160,5 +160,59 @@
         "QT_QPA_PLATFORM": "offscreen"
       }
     }
+  ],
+  "workflowPresets": [
+    {
+      "name": "linux-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-debug"
+        },
+        {
+          "type": "build",
+          "name": "linux-debug"
+        }
+      ]
+    },
+    {
+      "name": "linux-sanitizers",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-sanitizers"
+        },
+        {
+          "type": "build",
+          "name": "linux-sanitizers"
+        }
+      ]
+    },
+    {
+      "name": "macos-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-release"
+        },
+        {
+          "type": "build",
+          "name": "macos-release"
+        }
+      ]
+    },
+    {
+      "name": "windows-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-release"
+        },
+        {
+          "type": "build",
+          "name": "windows-release"
+        }
+      ]
+    }
   ]
 }

@@ -4,7 +4,7 @@ This directory is the maintained source for verifying CimpleNote. Read the index
 
 ## Baseline preconditions
 
-- Build with `cmake --preset linux-debug` and `cmake --build --preset linux-debug`.
+- Build with `cmake --workflow --preset linux-debug`.
 - `CMAKE_PREFIX_PATH` points at Qt 6.12.1 `gcc_64`, and `LD_LIBRARY_PATH` includes that prefix's `lib` directory.
 - Run with `QT_QPA_PLATFORM=offscreen`.
 - Doctor must show a Qt version matching `6.12.x` and a git SHA equal to `git rev-parse HEAD`.
