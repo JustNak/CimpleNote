@@ -223,6 +223,16 @@ void BlockState::setTableCandidate(bool value) noexcept
     }
 }
 
+int BlockState::tableHeaderCols() const noexcept
+{
+    return fenceLength();
+}
+
+void BlockState::setTableHeaderCols(int cols) noexcept
+{
+    setField(bits_, kFenceLenMask, kFenceLenShift, clampU(cols, 0, 255));
+}
+
 bool BlockState::operator==(const BlockState& other) const noexcept
 {
     return bits_ == other.bits_;
@@ -490,6 +500,37 @@ bool isTableDelimiterRow(std::string_view line) noexcept
         ++cells;
     }
     return cells >= 1 && (sawPipe || cells >= 2);
+}
+
+int countTableCells(std::string_view line) noexcept
+{
+    const std::string_view s = trimAscii(line);
+    if (s.empty()) {
+        return 0;
+    }
+    std::size_t i = 0;
+    if (s[0] == '|') {
+        ++i;
+    }
+    int cells = 0;
+    std::size_t start = i;
+    for (; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            ++i;
+            continue;
+        }
+        if (s[i] == '|') {
+            ++cells;
+            start = i + 1;
+        }
+    }
+    if (start < s.size()) {
+        const std::string_view last = trimAscii(s.substr(start));
+        if (!last.empty() || s.back() != '|') {
+            ++cells;
+        }
+    }
+    return cells;
 }
 
 std::string_view trimAscii(std::string_view s) noexcept

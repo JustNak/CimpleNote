@@ -468,7 +468,11 @@ void testCheckerR1()
         CHECK(!delim.outState.inTable());
         const ScanResult hdr = MarkdownEngine::scanLine("| A | B |", BlockState::none());
         CHECK(hdr.outState.tableCandidate());
-        const ScanResult real = MarkdownEngine::scanLine("| --- |", hdr.outState);
+        CHECK(hdr.outState.tableHeaderCols() == 2);
+        const ScanResult mismatch = MarkdownEngine::scanLine("| --- |", hdr.outState);
+        CHECK(!hasKind(mismatch.spans, SpanKind::Table));
+        CHECK(!mismatch.outState.inTable());
+        const ScanResult real = MarkdownEngine::scanLine("| --- | --- |", hdr.outState);
         CHECK(hasKind(real.spans, SpanKind::Table));
         CHECK(real.outState.inTable());
     }
@@ -530,6 +534,61 @@ void testCheckerR1()
         const ScanResult body = MarkdownEngine::scanLine("1 | 2", delim.outState);
         CHECK(hasKind(body.spans, SpanKind::Table));
     }
+
+    CHECK_HTML("a | b\n| --- |", "<p>a | b\n| --- |</p>\n");
+    CHECK_HTML("a | b | c\n--- | ---\n1 | 2 | 3", "<p>a | b | c\n--- | ---\n1 | 2 | 3</p>\n");
+    CHECK(MarkdownEngine::renderHtml("a | b\n| --- |").find("<table>") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("a | b | c\n--- | ---\n1 | 2 | 3").find("<table>") == std::string::npos);
+    {
+        const ScanResult hdr = MarkdownEngine::scanLine("a | b", BlockState::none());
+        CHECK(hdr.outState.tableCandidate());
+        CHECK(hdr.outState.tableHeaderCols() == 2);
+        const ScanResult bad = MarkdownEngine::scanLine("| --- |", hdr.outState);
+        CHECK(!hasKind(bad.spans, SpanKind::Table));
+        CHECK(!bad.outState.inTable());
+        const ScanResult hdr3 = MarkdownEngine::scanLine("a | b | c", BlockState::none());
+        CHECK(hdr3.outState.tableHeaderCols() == 3);
+        const ScanResult bad3 = MarkdownEngine::scanLine("--- | ---", hdr3.outState);
+        CHECK(!hasKind(bad3.spans, SpanKind::Table));
+        CHECK(!bad3.outState.inTable());
+    }
+    CHECK_HTML("a | b\n| --- | --- |\n1 | 2", unpipedTable);
+    {
+        const ScanResult hdr = MarkdownEngine::scanLine("a | b", BlockState::none());
+        const ScanResult delim = MarkdownEngine::scanLine("| --- | --- |", hdr.outState);
+        CHECK(hasKind(delim.spans, SpanKind::Table));
+        CHECK(delim.outState.inTable());
+        const ScanResult body = MarkdownEngine::scanLine("1 | 2", delim.outState);
+        CHECK(hasKind(body.spans, SpanKind::Table));
+    }
+
+    CHECK_HTML("- a | b", "<ul>\n<li>a | b</li>\n</ul>\n");
+    CHECK_HTML("- [ ] a | b", "<ul>\n<li><input type=\"checkbox\" disabled> a | b</li>\n</ul>\n");
+    CHECK_HTML("    a | b", "<pre><code>a | b\n</code></pre>\n");
+    CHECK(MarkdownEngine::renderHtml("- a | b\n--- | ---").find("<table>") == std::string::npos);
+    {
+        const ScanResult listPipe = MarkdownEngine::scanLine("- a | b", BlockState::none());
+        CHECK(hasKind(listPipe.spans, SpanKind::ListMarker));
+        CHECK(!hasKind(listPipe.spans, SpanKind::Table));
+        const ScanResult taskPipe = MarkdownEngine::scanLine("- [ ] a | b", BlockState::none());
+        CHECK(hasKind(taskPipe.spans, SpanKind::ListMarker));
+        CHECK(hasKind(taskPipe.spans, SpanKind::TaskMarker));
+        CHECK(!hasKind(taskPipe.spans, SpanKind::Table));
+        const ScanResult codePipe = MarkdownEngine::scanLine("    a | b", BlockState::none());
+        CHECK(hasKind(codePipe.spans, SpanKind::CodeBlock));
+        CHECK(!hasKind(codePipe.spans, SpanKind::Table));
+        const ScanResult afterList = MarkdownEngine::scanLine("--- | ---", listPipe.outState);
+        CHECK(!hasKind(afterList.spans, SpanKind::Table));
+        CHECK(!afterList.outState.inTable());
+    }
+
+    BlockState cols = BlockState::none();
+    cols.setTableHeaderCols(7);
+    cols.setTableCandidate(true);
+    const BlockState colsRound = BlockState::fromInt(cols.toInt());
+    CHECK(colsRound.tableHeaderCols() == 7);
+    CHECK(colsRound.tableCandidate());
+    CHECK(colsRound.toInt() >= 0);
 }
 
 } // namespace

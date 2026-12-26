@@ -187,31 +187,6 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         return r;
     }
 
-    if (isTableDelimiterRow(rest)) {
-        if (inState.tableCandidate()) {
-            addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
-            r.outState.setInTable(true);
-            r.outState.setKind(BlockState::Kind::Table);
-            r.outState.setSetextCandidate(false);
-            r.outState.setListDepth(0);
-            return r;
-        }
-        InlineScanner::appendSpans(r.spans, rest, u32(index));
-        r.outState.setKind(BlockState::Kind::Paragraph);
-        r.outState.setSetextCandidate(true);
-        r.outState.setInTable(false);
-        return r;
-    }
-
-    if (rest.find('|') != std::string_view::npos) {
-        addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
-        InlineScanner::appendSpans(r.spans, rest, u32(index));
-        r.outState.setKind(BlockState::Kind::Paragraph);
-        r.outState.setSetextCandidate(true);
-        r.outState.setTableCandidate(true);
-        return r;
-    }
-
     const ListMatch list = matchList(rest, 0);
     std::size_t bodyAt = 0;
     countIndent(rest, bodyAt);
@@ -242,6 +217,38 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setInTable(false);
         r.outState.setListDepth(0);
         return r;
+    }
+
+    if (isTableDelimiterRow(rest)) {
+        if (inState.tableCandidate()) {
+            const int delimCells = countTableCells(rest);
+            if (delimCells >= 1 && delimCells == inState.tableHeaderCols()) {
+                addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
+                r.outState.setInTable(true);
+                r.outState.setKind(BlockState::Kind::Table);
+                r.outState.setSetextCandidate(false);
+                r.outState.setListDepth(0);
+                return r;
+            }
+        }
+        InlineScanner::appendSpans(r.spans, rest, u32(index));
+        r.outState.setKind(BlockState::Kind::Paragraph);
+        r.outState.setSetextCandidate(true);
+        r.outState.setInTable(false);
+        return r;
+    }
+
+    if (rest.find('|') != std::string_view::npos) {
+        const int cols = countTableCells(rest);
+        if (cols >= 1) {
+            addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
+            InlineScanner::appendSpans(r.spans, rest, u32(index));
+            r.outState.setKind(BlockState::Kind::Paragraph);
+            r.outState.setSetextCandidate(true);
+            r.outState.setTableCandidate(true);
+            r.outState.setTableHeaderCols(cols);
+            return r;
+        }
     }
 
     InlineScanner::appendSpans(r.spans, rest, u32(index));

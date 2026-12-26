@@ -12,7 +12,8 @@ namespace cimplenote {
 //
 // Bit layout of the 32-bit word (bit 31 is always 0):
 //   [0..3]   kind            Kind (Document, Fence, IndentedCode, Table, Paragraph)
-//   [4..11]  fenceLen        opening fence run length 0..255 (0 if not in a fence)
+//   [4..11]  fenceLen/cols   opening fence run length, or table-header cell count
+//                            0..255 (fence and table-candidate never overlap)
 //   [12]     fenceTilde      0 = backtick fence, 1 = tilde fence
 //   [13..17] indent          fence opening indent, or list-item content indent, 0..31
 //   [18..21] quoteDepth      open block-quote depth 0..15
@@ -70,6 +71,9 @@ public:
     bool tableCandidate() const noexcept;
     void setTableCandidate(bool value) noexcept;
 
+    int tableHeaderCols() const noexcept;
+    void setTableHeaderCols(int cols) noexcept;
+
     bool operator==(const BlockState& other) const noexcept;
     bool operator!=(const BlockState& other) const noexcept;
 
@@ -109,6 +113,7 @@ int atxHeadingLevel(std::string_view line, std::size_t& contentAt, std::size_t& 
 FenceMatch matchFence(std::string_view line) noexcept;
 ListMatch matchList(std::string_view line, int minIndent) noexcept;
 bool isTableDelimiterRow(std::string_view line) noexcept;
+int countTableCells(std::string_view line) noexcept;
 std::string_view trimAscii(std::string_view s) noexcept;
 bool asciiPunctuation(char ch) noexcept;
 bool asciiEscapable(char ch) noexcept;

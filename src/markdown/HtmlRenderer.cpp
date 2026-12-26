@@ -448,15 +448,18 @@ std::string HtmlRenderer::render(std::string_view doc)
                 continue;
             }
             if (std::memchr(rest.data(), '|', rest.size()) != nullptr && isTableDelimiterRow(next)) {
-                closePara(out, st);
-                finishTable();
-                closeListsTo(out, st, 0);
-                splitCells(rest, cells);
-                out += "<table>\n<thead>\n";
-                emitRow(out, cells, true);
-                tableOpen = true;
-                tableHead = true;
-                continue;
+                const int headerCells = countTableCells(rest);
+                if (headerCells >= 1 && headerCells == countTableCells(next)) {
+                    closePara(out, st);
+                    finishTable();
+                    closeListsTo(out, st, 0);
+                    splitCells(rest, cells);
+                    out += "<table>\n<thead>\n";
+                    emitRow(out, cells, true);
+                    tableOpen = true;
+                    tableHead = true;
+                    continue;
+                }
             }
             finishTable();
             if (!anyPara(st)) {
@@ -652,15 +655,18 @@ std::string HtmlRenderer::render(std::string_view doc)
         }
 
         if (rest.find('|') != std::string_view::npos && isTableDelimiterRow(next)) {
-            closePara(out, st);
-            finishTable();
-            closeListsTo(out, st, 0);
-            splitCells(rest, cells);
-            out += "<table>\n<thead>\n";
-            emitRow(out, cells, true);
-            tableOpen = true;
-            tableHead = true;
-            continue;
+            const int headerCells = countTableCells(rest);
+            if (headerCells >= 1 && headerCells == countTableCells(next)) {
+                closePara(out, st);
+                finishTable();
+                closeListsTo(out, st, 0);
+                splitCells(rest, cells);
+                out += "<table>\n<thead>\n";
+                emitRow(out, cells, true);
+                tableOpen = true;
+                tableHead = true;
+                continue;
+            }
         }
 
         // Paragraph or lazy continuation.
