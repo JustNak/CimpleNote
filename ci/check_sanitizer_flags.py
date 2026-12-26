@@ -295,9 +295,9 @@ TU_SPEC = {
             "include/QtCore",
             "include",
             "mkspecs/linux-g++",
+            "include/QtTest",
             "include/QtWidgets",
             "include/QtGui",
-            "include/QtTest",
         ],
     },
 }
@@ -349,15 +349,28 @@ def link_body(name, qt, module_archives=()):
             "CMakeFiles/" + name + ".dir/" + name + "_autogen/mocs_compilation.cpp.o",
             "CMakeFiles/" + name + ".dir/" + name + ".cpp.o",
         ]
-        libs = [
-            "../src/app/libcimplenote_window.a",
-            qlib + "/libQt6Test.so.6.12.1",
-            qlib + "/libQt6Widgets.so.6.12.1",
-            qlib + "/libQt6Gui.so.6.12.1",
-            "/usr/lib/x86_64-linux-gnu/libGLX.so",
-            "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
-            qlib + "/libQt6Core.so.6.12.1",
-        ]
+        # tst_smoke links cimplenote_window then Qt6::Test. theme_tests.cmake
+        # uses cimplenote_add_qt_test, which links Qt6::Test first.
+        if name == "tst_theme":
+            libs = [
+                qlib + "/libQt6Test.so.6.12.1",
+                "../src/app/libcimplenote_window.a",
+                qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Gui.so.6.12.1",
+                "/usr/lib/x86_64-linux-gnu/libGLX.so",
+                "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+                qlib + "/libQt6Core.so.6.12.1",
+            ]
+        else:
+            libs = [
+                "../src/app/libcimplenote_window.a",
+                qlib + "/libQt6Test.so.6.12.1",
+                qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Gui.so.6.12.1",
+                "/usr/lib/x86_64-linux-gnu/libGLX.so",
+                "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
+                qlib + "/libQt6Core.so.6.12.1",
+            ]
         output = name
     else:
         raise KeyError(name)
