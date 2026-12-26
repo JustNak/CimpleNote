@@ -388,6 +388,10 @@ void testCheckerR1()
     CHECK(MarkdownEngine::renderHtml("[x](javascript&#x3a;alert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[x](javascript&colon;alert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[x](javascript%253Aalert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&#9;:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&#x09;:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](java&#x73;cript:alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&#58alert(1))").find("href=") == std::string::npos);
     CHECK_HTML("[ok](https://ex.com)", "<p><a href=\"https://ex.com\">ok</a></p>\n");
     CHECK_HTML("[ok](/rel)", "<p><a href=\"/rel\">ok</a></p>\n");
     CHECK_HTML("[ok](#frag)", "<p><a href=\"#frag\">ok</a></p>\n");
@@ -898,6 +902,96 @@ void testListQuoteSetextImage()
         CHECK(hasKind(col0Atx.spans, SpanKind::Heading));
         CHECK(col0Atx.outState.listDepth() == 0);
     }
+
+    CHECK_HTML("- a\n # h\n    code",
+               "<ul>\n<li>a</li>\n</ul>\n<h1>h</h1>\n<pre><code>code\n</code></pre>\n");
+    {
+        const ScanResult item = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(item.outState.listDepth() == 1);
+        CHECK(item.outState.kind() == BlockState::Kind::Paragraph);
+        const ScanResult atx = MarkdownEngine::scanLine(" # h", item.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.kind() == BlockState::Kind::Document);
+        CHECK(atx.outState.listDepth() == 0);
+        const ScanResult code = MarkdownEngine::scanLine("    code", atx.outState);
+        CHECK(hasKind(code.spans, SpanKind::CodeBlock));
+        CHECK(code.outState.kind() == BlockState::Kind::IndentedCode);
+        CHECK(code.outState.listDepth() == 0);
+    }
+
+    CHECK_HTML("1. a\n  # h", "<ol>\n<li>a</li>\n</ol>\n<h1>h</h1>\n");
+    {
+        const ScanResult item = MarkdownEngine::scanLine("1. a", BlockState::none());
+        CHECK(item.outState.listDepth() == 1);
+        const ScanResult atx = MarkdownEngine::scanLine("  # h", item.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.kind() == BlockState::Kind::Document);
+        CHECK(atx.outState.listDepth() == 0);
+    }
+
+    CHECK_HTML("- a\n ```\nz\n```", "<ul>\n<li>a</li>\n</ul>\n<pre><code>z\n</code></pre>\n");
+    {
+        const ScanResult item = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(item.outState.listDepth() == 1);
+        const ScanResult fen = MarkdownEngine::scanLine(" ```", item.outState);
+        CHECK(hasKind(fen.spans, SpanKind::CodeBlock));
+        CHECK(fen.outState.kind() == BlockState::Kind::Fence);
+        CHECK(fen.outState.listDepth() == 0);
+    }
+
+    CHECK_HTML("- a\n  # h", "<ul>\n<li>a\n<h1>h</h1>\n</li>\n</ul>\n");
+    {
+        const ScanResult item = MarkdownEngine::scanLine("- a", BlockState::none());
+        const ScanResult atx = MarkdownEngine::scanLine("  # h", item.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.listDepth() == 1);
+    }
+    CHECK_HTML("1. a\n   # h", "<ol>\n<li>a\n<h1>h</h1>\n</li>\n</ol>\n");
+    {
+        const ScanResult item = MarkdownEngine::scanLine("1. a", BlockState::none());
+        CHECK(item.outState.contentIndent() == 3);
+        const ScanResult atx = MarkdownEngine::scanLine("   # h", item.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.listDepth() == 1);
+    }
+}
+
+void testTableColCap()
+{
+    auto pipeRow = [](int n, std::string_view cell) {
+        std::string s;
+        s.reserve(static_cast<std::size_t>(n) * (cell.size() + 1));
+        for (int i = 0; i < n; ++i) {
+            if (i != 0) {
+                s += '|';
+            }
+            s += cell;
+        }
+        return s;
+    };
+    const std::string h255 = pipeRow(255, "a");
+    const std::string d255 = pipeRow(255, "---");
+    const std::string md255 = h255 + "\n" + d255 + "\n";
+    const std::string html255 = MarkdownEngine::renderHtml(md255);
+    CHECK(html255.find("<table>") != std::string::npos);
+    CHECK(html255.find("</table>") != std::string::npos);
+    const ScanResult sh255 = MarkdownEngine::scanLine(h255, BlockState::none());
+    CHECK(sh255.outState.tableCandidate());
+    CHECK(sh255.outState.tableHeaderCols() == 255);
+    const ScanResult sd255 = MarkdownEngine::scanLine(d255, sh255.outState);
+    CHECK(sd255.outState.inTable());
+    CHECK(hasKind(sd255.spans, SpanKind::Table));
+
+    const std::string h256 = pipeRow(256, "a");
+    const std::string d256 = pipeRow(256, "---");
+    const std::string md256 = h256 + "\n" + d256 + "\n";
+    const std::string html256 = MarkdownEngine::renderHtml(md256);
+    CHECK(html256.find("<table>") == std::string::npos);
+    const ScanResult sh256 = MarkdownEngine::scanLine(h256, BlockState::none());
+    CHECK(!sh256.outState.tableCandidate());
+    const ScanResult sd256 = MarkdownEngine::scanLine(d256, sh256.outState);
+    CHECK(!sd256.outState.inTable());
+    CHECK(!hasKind(sd256.spans, SpanKind::Table));
 }
 
 } // namespace
@@ -911,8 +1005,9 @@ int main()
     testPathological();
     testCheckerR1();
     testScanPoolCapAndListSwitch();
-    testListQuoteSetextImage();
     testPerf();
+    testListQuoteSetextImage();
+    testTableColCap();
     std::cout << "tst_markdown checks=" << g_checks << " fails=" << g_fails << '\n';
     if (g_fails != 0) {
         return 1;

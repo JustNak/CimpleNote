@@ -320,7 +320,7 @@ void closeListsBeyondIndent(std::string& out, std::vector<Frame>& st, int indent
     }
     while (listDepth(st) > 0) {
         const Frame* inn = innermostList(st);
-        if (inn == nullptr || inn->contentIndent <= indent) {
+        if (inn == nullptr || !indentClosesList(indent, inn->contentIndent)) {
             break;
         }
         const std::size_t n = st.size();
@@ -563,7 +563,8 @@ std::string HtmlRenderer::render(std::string_view doc)
             }
             if (std::memchr(rest.data(), '|', rest.size()) != nullptr && isTableDelimiterRow(nextRest)) {
                 const int headerCells = countTableCells(rest);
-                if (headerCells >= 1 && headerCells == countTableCells(nextRest)) {
+                if (headerCells >= 1 && headerCells <= kMaxTableCols
+                    && headerCells == countTableCells(nextRest)) {
                     closePara(out, st);
                     finishTable();
                     closeListsTo(out, st, 0);
@@ -778,7 +779,8 @@ std::string HtmlRenderer::render(std::string_view doc)
 
         if (rest.find('|') != std::string_view::npos && isTableDelimiterRow(nextRest)) {
             const int headerCells = countTableCells(rest);
-            if (headerCells >= 1 && headerCells == countTableCells(nextRest)) {
+            if (headerCells >= 1 && headerCells <= kMaxTableCols
+                && headerCells == countTableCells(nextRest)) {
                 closePara(out, st);
                 finishTable();
                 closeListsTo(out, st, 0);

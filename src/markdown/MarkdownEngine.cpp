@@ -156,7 +156,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        if (atxIndent == 0) {
+        if (inState.listDepth() > 0 && indentClosesList(atxIndent, inState.contentIndent())) {
             r.outState.setListDepth(0);
         }
         return r;
@@ -193,7 +193,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setQuoteDepth(qdepth);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        if (fence.indent == 0) {
+        if (inState.listDepth() > 0 && indentClosesList(fence.indent, inState.contentIndent())) {
             r.outState.setListDepth(0);
         }
         return r;
@@ -252,7 +252,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
 
     if (rest.find('|') != std::string_view::npos) {
         const int cols = countTableCells(rest);
-        if (cols >= 1) {
+        if (cols >= 1 && cols <= kMaxTableCols) {
             addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
             InlineScanner::appendSpans(r.spans, rest, u32(index));
             r.outState.setKind(BlockState::Kind::Paragraph);

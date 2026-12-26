@@ -199,6 +199,15 @@ inline int fenceMatchMaxIndent(int listDepth, int contentIndent) noexcept
     return cap > 3 ? cap : 3;
 }
 
+inline constexpr int kMaxTableCols = 255;
+
+// ATX/fence at column 0, or indented less than the open list's content column,
+// interrupt that list. Matches HtmlRenderer::closeListsBeyondIndent.
+inline bool indentClosesList(int indent, int contentIndent) noexcept
+{
+    return indent <= 0 || indent < contentIndent;
+}
+
 inline char hrefAsciiLower(char c) noexcept
 {
     if (c >= 'A' && c <= 'Z') {
@@ -208,7 +217,7 @@ inline char hrefAsciiLower(char c) noexcept
 }
 
 // Length of a scheme separator at k, or 0. Recognizes `:`, `%3A`, `%253A`,
-// `&colon;`, `&#58;` / `&#0*58;`, and `&#x0*3a;` / `&#X0*3A;`.
+// `&colon;`, `&#58` / `&#0*58;` (semicolon optional), and `&#x0*3a` / `&#X0*3A`.
 inline std::size_t hrefSchemeSepLen(std::string_view dest, std::size_t k) noexcept
 {
     const std::size_t n = dest.size();
@@ -253,16 +262,25 @@ inline std::size_t hrefSchemeSepLen(std::string_view dest, std::size_t k) noexce
         while (p < n && dest[p] == '0') {
             ++p;
         }
-        if (p + 2 < n && dest[p] == '3' && (dest[p + 1] == 'a' || dest[p + 1] == 'A') && dest[p + 2] == ';') {
-            return (p + 3) - k;
+        if (p < n && dest[p] == '3' && p + 1 < n && (dest[p + 1] == 'a' || dest[p + 1] == 'A')) {
+            p += 2;
+            if (p < n && dest[p] == ';') {
+                ++p;
+            }
+            return p - k;
         }
         return 0;
     }
     while (p < n && dest[p] == '0') {
         ++p;
     }
-    if (p + 2 < n && dest[p] == '5' && dest[p + 1] == '8' && dest[p + 2] == ';') {
-        return (p + 3) - k;
+    if (p < n && dest[p] == '5' && p + 1 < n && dest[p + 1] == '8'
+        && (p + 2 >= n || dest[p + 2] < '0' || dest[p + 2] > '9')) {
+        p += 2;
+        if (p < n && dest[p] == ';') {
+            ++p;
+        }
+        return p - k;
     }
     return 0;
 }
@@ -277,6 +295,25 @@ inline bool hrefIsSafe(std::string_view dest) noexcept
     if (dest.empty() || dest[0] == '#') {
         return true;
     }
+    if (dest.size() >= 7) {
+        const char a = hrefAsciiLower(dest[0]);
+        const char b = hrefAsciiLower(dest[1]);
+        const char c = hrefAsciiLower(dest[2]);
+        const char d = hrefAsciiLower(dest[3]);
+        if (a == 'h' && b == 't' && c == 't' && d == 'p') {
+            if (dest[4] == ':' && dest[5] == '/' && dest[6] == '/') {
+                return true;
+            }
+            if (dest.size() >= 8 && hrefAsciiLower(dest[4]) == 's' && dest[5] == ':' && dest[6] == '/'
+                && dest[7] == '/') {
+                return true;
+            }
+        }
+        if (a == 'm' && b == 'a' && c == 'i' && d == 'l' && hrefAsciiLower(dest[4]) == 't'
+            && hrefAsciiLower(dest[5]) == 'o' && dest[6] == ':') {
+            return true;
+        }
+    }
     std::size_t colon = dest.size();
     for (std::size_t k = 0; k < dest.size(); ++k) {
         const char ch = dest[k];
@@ -288,6 +325,9 @@ inline bool hrefIsSafe(std::string_view dest) noexcept
             return true;
         }
         if (ch == '#') {
+            if (k > 0 && dest[k - 1] == '&') {
+                continue;
+            }
             return true;
         }
     }

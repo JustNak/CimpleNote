@@ -230,7 +230,7 @@ int BlockState::tableHeaderCols() const noexcept
 
 void BlockState::setTableHeaderCols(int cols) noexcept
 {
-    setField(bits_, kFenceLenMask, kFenceLenShift, clampU(cols, 0, 255));
+    setField(bits_, kFenceLenMask, kFenceLenShift, clampU(cols, 0, kMaxTableCols));
 }
 
 bool BlockState::operator==(const BlockState& other) const noexcept
