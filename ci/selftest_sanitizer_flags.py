@@ -1075,6 +1075,29 @@ def main():
             True,
             md_pin_dir,
         ))
+        md_qt_define_db = write_db(
+            directory,
+            "module-markdown-qt-define",
+            [
+                command_entry(
+                    workspace,
+                    MD_TU,
+                    markdown_tokens(
+                        workspace, binary, extra=["-DQT_WIDGETS_LIB"]
+                    ),
+                )
+            ],
+        )
+        fixtures.append((
+            "module-markdown-qt-define",
+            md_qt_define_db,
+            _gate_rows(
+                MD_TU,
+                ["FAIL " + MD_TU + " contains token -DQT_WIDGETS_LIB"],
+            ),
+            True,
+            md_pin_dir,
+        ))
 
         wrong_qt_dir, _ = write_expected_dir(
             os.path.join(directory, "module-wrong-qt-prefix-pins"),

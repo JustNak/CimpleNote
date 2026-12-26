@@ -795,7 +795,9 @@ def generic_bookkeeping_failures(
             index += 1
             continue
         if token.startswith("-D"):
-            if not _define_allowed(token, source, binary):
+            if markdown_no_qt and token.startswith("-DQT_"):
+                lines.append(prefix + "contains token " + token)
+            elif not _define_allowed(token, source, binary):
                 lines.append(prefix + "contains token " + token)
             index += 1
             continue
@@ -811,6 +813,8 @@ def generic_bookkeeping_failures(
         if token == "-isystem" and index + 1 < len(book):
             path = book[index + 1]
             if markdown_no_qt:
+                lines.append(prefix + "contains token " + path)
+            elif db_qt_prefix == "__conflict__":
                 lines.append(prefix + "contains token " + path)
             elif db_qt_prefix is not None:
                 if not _isystem_matches_db_prefix(path, db_qt_prefix):
@@ -1032,7 +1036,11 @@ def _no_arguments(arguments, command):
 
 
 def derive_db_qt_prefix(commands, workspace):
-    """Qt prefix shared by TU_SPEC entries in the compile database, or None."""
+    """Qt prefix shared by TU_SPEC entries in the compile database, or None.
+
+    Conflicting prefixes return ``__conflict__`` so generic ``-isystem``
+    checks reject every path instead of falling back to standalone mode.
+    """
     found = None
     for entry in commands:
         if not isinstance(entry, dict):
@@ -1052,7 +1060,7 @@ def derive_db_qt_prefix(commands, workspace):
         if found is None:
             found = prefix
         elif found != prefix:
-            return None
+            return "__conflict__"
     return found
 
 
