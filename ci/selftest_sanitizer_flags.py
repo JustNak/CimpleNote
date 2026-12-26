@@ -526,6 +526,12 @@ def main():
         if pin_errors or tus != [
             "src/app/MainWindow.cpp",
             "src/app/main.cpp",
+            "src/markdown/BlockState.cpp",
+            "src/markdown/HtmlRenderer.cpp",
+            "src/markdown/InlineScanner.cpp",
+            "src/markdown/MarkdownEngine.cpp",
+            "src/markdown/Span.cpp",
+            "tests/tst_markdown.cpp",
             "tests/tst_smoke.cpp",
         ]:
             failures.append(
@@ -707,6 +713,12 @@ def main():
 
         binary = directory
         fixtures = []
+        app_only_dir, _ = write_expected_dir(
+            os.path.join(directory, "app-only-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+            },
+        )
         for name, tokens, expected, must_fail in build_cases(workspace, binary):
             path = write_db(directory, name, database(workspace, binary, tokens))
             fixtures.append((name, path, expected, must_fail))
@@ -1220,6 +1232,8 @@ def main():
         mutants = []
         for item in fixtures:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
+            if expected_dir is None:
+                expected_dir = app_only_dir
             code, actual, stderr = run_checker(
                 path, workspace, expected_dir=expected_dir
             )
@@ -1247,6 +1261,8 @@ def main():
             still = 0
             for item in fixtures:
                 name, path, expected, must_fail, expected_dir = unpack_case(item)
+                if expected_dir is None:
+                    expected_dir = app_only_dir
                 code, actual, stderr = run_checker(
                     path, workspace, env, expected_dir=expected_dir
                 )
@@ -1276,6 +1292,12 @@ def main():
         expected = [
             *_gate_rows("src/app/MainWindow.cpp", []),
             *_gate_rows("src/app/main.cpp", []),
+            *_gate_rows("src/markdown/BlockState.cpp", []),
+            *_gate_rows("src/markdown/HtmlRenderer.cpp", []),
+            *_gate_rows("src/markdown/InlineScanner.cpp", []),
+            *_gate_rows("src/markdown/MarkdownEngine.cpp", []),
+            *_gate_rows("src/markdown/Span.cpp", []),
+            *_gate_rows("tests/tst_markdown.cpp", []),
             *_gate_rows("tests/tst_smoke.cpp", []),
             "PASS link cimplenote_window allowlist",
             "PASS link CimpleNote allowlist",

@@ -573,9 +573,15 @@ void prepare(std::string_view s, ScanData& d)
     d.pairs.clear();
     d.events.clear();
     collectAtoms(s, d.ticks, d.atoms, d.taken);
-    matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.work);
+    if (!d.ticks.empty()) {
+        matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.work);
+    }
     collectDelims(s, d.taken, d.delims);
-    matchEmphasis(d.delims, d.pairs, d.work);
+    if (!d.delims.empty()) {
+        matchEmphasis(d.delims, d.pairs, d.work);
+    } else {
+        d.pairs.clear();
+    }
     for (const Pair& p : d.pairs) {
         for (std::uint32_t i = p.delimLo; i < p.innerLo; ++i) {
             d.taken[i] = 2;
@@ -648,7 +654,9 @@ void buildEvents(const ScanData& d, std::vector<Event>& ev)
         ++seq;
         (void)seq;
     }
-    std::sort(ev.begin(), ev.end(), eventLess);
+    if (ev.size() > 1) {
+        std::sort(ev.begin(), ev.end(), eventLess);
+    }
 }
 
 void scanHtml(std::string& out, std::string_view text, int depth);
@@ -677,9 +685,15 @@ void scanHtml(std::string& out, std::string_view text, int depth)
     }
     ScanData& d = scanPool(depth);
     prepare(text, d);
-    buildEvents(d, d.events);
-    std::sort(d.atoms.begin(), d.atoms.end(),
-              [](const Atom& a, const Atom& b) { return a.start < b.start; });
+    if (!d.pairs.empty()) {
+        buildEvents(d, d.events);
+    } else {
+        d.events.clear();
+    }
+    if (d.atoms.size() > 1) {
+        std::sort(d.atoms.begin(), d.atoms.end(),
+                  [](const Atom& a, const Atom& b) { return a.start < b.start; });
+    }
     const std::size_t n = text.size();
     std::size_t ei = 0;
     std::size_t ai = 0;
@@ -740,8 +754,15 @@ void scanHtml(std::string& out, std::string_view text, int depth)
 
 void InlineScanner::appendEscaped(std::string& out, std::string_view text)
 {
-    std::size_t i = 0;
     const std::size_t n = text.size();
+    if (n == 0) {
+        return;
+    }
+    if (text.find_first_of("&<>\"'") == std::string_view::npos) {
+        out.append(text.data(), n);
+        return;
+    }
+    std::size_t i = 0;
     while (i < n) {
         std::size_t j = i;
         while (j < n) {
