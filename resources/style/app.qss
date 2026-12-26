@@ -1,0 +1,153 @@
+QWidget#contentRow {
+    background: transparent;
+    border: none;
+}
+
+QTabBar#tabBar {
+    background: transparent;
+    border: none;
+}
+
+QTabBar#tabBar::tab {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    margin: 4px 2px;
+    padding: 0px 12px;
+    min-width: 80px;
+    max-width: 200px;
+    color: palette(disabled, text);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+QTabBar#tabBar::tab:selected {
+    background: palette(light);
+    color: palette(text);
+    font-weight: 500;
+}
+
+QTabBar#tabBar::tab:hover:!selected {
+    background: palette(light);
+    color: palette(text);
+}
+
+QToolButton#menuButton,
+QToolButton#newTabButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 0px;
+}
+
+QToolButton#menuButton:hover,
+QToolButton#newTabButton:hover,
+QToolButton#menuButton:open {
+    background: palette(light);
+}
+
+QToolButton#menuButton:pressed,
+QToolButton#newTabButton:pressed {
+    background: palette(midlight);
+}
+
+QToolButton#menuButton:focus,
+QToolButton#newTabButton:focus {
+    background: palette(light);
+    border: 1px solid palette(highlight);
+    padding: 2px;
+}
+
+QToolButton#menuButton::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
+
+QWidget#sidebar QLabel {
+    color: palette(text);
+    background: transparent;
+}
+
+QLabel#sidebarHeading {
+    color: palette(disabled, text);
+    padding: 2px 8px 6px 8px;
+}
+
+QLabel#sidebarShortcut {
+    color: palette(disabled, text);
+}
+
+QListWidget#sidebarTabList {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: palette(text);
+    font-size: 12px;
+    selection-background-color: palette(alternate-base);
+    selection-color: palette(text);
+}
+
+QListWidget#sidebarTabList::item {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 8px;
+    color: palette(text);
+}
+
+QListWidget#sidebarTabList::item:selected,
+QListWidget#sidebarTabList::item:selected:active,
+QListWidget#sidebarTabList::item:selected:!active,
+QListWidget#sidebarTabList::item:hover {
+    background: palette(alternate-base);
+    color: palette(text);
+}
+
+QWidget#sidebarDivider {
+    background: palette(midlight);
+}
+
+QMenu {
+    background: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: 2px;
+    padding: 4px 0px;
+    min-width: 252px;
+    font-size: 13px;
+}
+
+QMenu::item {
+    height: 28px;
+    padding: 0px 12px;
+    color: palette(text);
+}
+
+QMenu::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+
+QMenu::item:disabled {
+    color: palette(disabled, text);
+}
+
+QMenu::separator {
+    height: 1px;
+    background: palette(mid);
+    margin: 4px 8px;
+}
+
+QToolTip {
+    background: palette(text);
+    color: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: 2px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+QPlainTextEdit#editor {
+    border: none;
+    color: palette(text);
+}

@@ -69,7 +69,7 @@ import sys
 
 # Expected TUs are the sorted union of *.txt files in --expected-dir
 # (default: ci/sanitizer_expected next to this script). On this branch
-# that union is app.txt plus theme.txt (Theme.cpp and tst_theme.cpp).
+# that union is app.txt plus theme, core, storage, and perf pins.
 
 _TU_LINE = re.compile(r"^[A-Za-z0-9_./+-]+$")
 
@@ -186,6 +186,7 @@ ISYSTEM_SUFFIXES = (
     "include/QtCore",
     "include/QtGui",
     "include/QtWidgets",
+    "include/QtSvg",
     "include/QtTest",
     "mkspecs/linux-g++",
 )
@@ -196,6 +197,7 @@ ISYSTEM_QT_SPECIFIC_SUFFIXES = (
     "include/QtCore",
     "include/QtGui",
     "include/QtWidgets",
+    "include/QtSvg",
     "include/QtTest",
     "mkspecs/linux-g++",
 )
@@ -204,6 +206,7 @@ ALLOWED_DEFINES = (
     "QT_CORE_LIB",
     "QT_GUI_LIB",
     "QT_WIDGETS_LIB",
+    "QT_SVG_LIB",
     "QT_TESTLIB_LIB",
     "QT_NO_DEBUG",
 )
@@ -214,7 +217,7 @@ ALLOWED_DEFINES = (
 # isystem: suffixes of the Qt prefix, in the order CMake emits them.
 TU_SPEC = {
     "src/app/MainWindow.cpp": {
-        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
         "includes": [
             ("binary", "src/app/cimplenote_window_autogen/include"),
             ("source", "src/app"),
@@ -225,10 +228,11 @@ TU_SPEC = {
             "include/QtCore",
             "mkspecs/linux-g++",
             "include/QtGui",
+            "include/QtSvg",
         ],
     },
     "src/app/Theme.cpp": {
-        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
         "includes": [
             ("binary", "src/app/cimplenote_window_autogen/include"),
             ("source", "src/app"),
@@ -239,6 +243,37 @@ TU_SPEC = {
             "include/QtCore",
             "mkspecs/linux-g++",
             "include/QtGui",
+            "include/QtSvg",
+        ],
+    },
+    "src/app/Icons.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+            "include/QtSvg",
+        ],
+    },
+    "src/app/TabButton.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+            "include/QtSvg",
         ],
     },
     "src/app/main.cpp": {
@@ -300,6 +335,28 @@ TU_SPEC = {
             "include/QtGui",
         ],
     },
+    "tests/tst_shell.cpp": {
+        "defines": [
+            "QT_CORE_LIB",
+            "QT_GUI_LIB",
+            ("QT_TESTCASE_BUILDDIR", ("binary", "tests")),
+            ("QT_TESTCASE_SOURCEDIR", ("source", "tests")),
+            "QT_TESTLIB_LIB",
+            "QT_WIDGETS_LIB",
+        ],
+        "includes": [
+            ("binary", "tests/tst_shell_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtCore",
+            "include",
+            "mkspecs/linux-g++",
+            "include/QtTest",
+            "include/QtWidgets",
+            "include/QtGui",
+        ],
+    },
 }
 
 # Link lines from link.txt, without the compiler path. {qt} is the prefix
@@ -335,27 +392,35 @@ def link_body(name, qt, module_archives=()):
             "CMakeFiles/CimpleNote.dir/main.cpp.o",
         ]
         libs = [
+            "CMakeFiles/cimplenote_window_resources_1.dir/.qt/rcc/qrc_cimplenote_resources_init.cpp.o",
             "libcimplenote_window.a",
             *module_archives,
             qlib + "/libQt6Widgets.so.6.12.1",
+            qlib + "/libQt6Svg.so.6.12.1",
             qlib + "/libQt6Gui.so.6.12.1",
             "/usr/lib/x86_64-linux-gnu/libGLX.so",
             "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
             qlib + "/libQt6Core.so.6.12.1",
         ]
         output = "CimpleNote"
-    elif name in ("tst_smoke", "tst_theme"):
+    elif name in ("tst_smoke", "tst_theme", "tst_shell"):
         objects = [
             "CMakeFiles/" + name + ".dir/" + name + "_autogen/mocs_compilation.cpp.o",
             "CMakeFiles/" + name + ".dir/" + name + ".cpp.o",
         ]
         # tst_smoke links cimplenote_window then Qt6::Test. theme_tests.cmake
-        # uses cimplenote_add_qt_test, which links Qt6::Test first.
-        if name == "tst_theme":
+        # and shell_tests.cmake use cimplenote_add_qt_test, which links Qt6::Test first.
+        resource_init = (
+            "../src/app/CMakeFiles/cimplenote_window_resources_1.dir/"
+            ".qt/rcc/qrc_cimplenote_resources_init.cpp.o"
+        )
+        if name in ("tst_theme", "tst_shell"):
             libs = [
+                resource_init,
                 qlib + "/libQt6Test.so.6.12.1",
                 "../src/app/libcimplenote_window.a",
                 qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Svg.so.6.12.1",
                 qlib + "/libQt6Gui.so.6.12.1",
                 "/usr/lib/x86_64-linux-gnu/libGLX.so",
                 "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
@@ -363,9 +428,11 @@ def link_body(name, qt, module_archives=()):
             ]
         else:
             libs = [
+                resource_init,
                 "../src/app/libcimplenote_window.a",
                 qlib + "/libQt6Test.so.6.12.1",
                 qlib + "/libQt6Widgets.so.6.12.1",
+                qlib + "/libQt6Svg.so.6.12.1",
                 qlib + "/libQt6Gui.so.6.12.1",
                 "/usr/lib/x86_64-linux-gnu/libGLX.so",
                 "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
@@ -399,6 +466,9 @@ ARCHIVE_BODIES = [
         "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
         "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
         "CMakeFiles/cimplenote_window.dir/Theme.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/Icons.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/TabButton.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/.qt/rcc/qrc_cimplenote_resources.cpp.o",
     ],
     ["libcimplenote_window.a"],
 ]
@@ -411,6 +481,7 @@ LINK_FILES = [
     ("CimpleNote", "src/app/CMakeFiles/CimpleNote.dir/link.txt"),
     ("tst_smoke", "tests/CMakeFiles/tst_smoke.dir/link.txt"),
     ("tst_theme", "tests/CMakeFiles/tst_theme.dir/link.txt"),
+    ("tst_shell", "tests/CMakeFiles/tst_shell.dir/link.txt"),
 ]
 
 CC1_SANITIZE = (

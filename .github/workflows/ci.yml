@@ -38,10 +38,10 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: ./.github/actions/install-qt
         with:
-          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-qtsvg-aqt-${{ env.AQT_REF }}
           host: linux
           arch: linux_gcc_64
-          archives: qtbase icu
+          archives: qtbase icu qtsvg
           marker: gcc_64/lib/cmake/Qt6/Qt6Config.cmake
 
       - name: Configure, build, and test
@@ -172,6 +172,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
             ${{ github.workspace }}/artifacts/tst_theme_light.png
             ${{ github.workspace }}/artifacts/tst_theme_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -185,10 +189,10 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: ./.github/actions/install-qt
         with:
-          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtbase-aqt-${{ env.AQT_REF }}
+          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-win64_msvc2022_64-qtbase-qtsvg-aqt-${{ env.AQT_REF }}
           host: windows
           arch: win64_msvc2022_64
-          archives: qtbase
+          archives: qtbase qtsvg
           marker: msvc2022_64/lib/cmake/Qt6/Qt6Config.cmake
 
       - name: Select Qt platform and font directory
@@ -323,7 +327,7 @@ jobs:
             exit 1
           }
           Write-Host "PASS --version does not need a display"
-          Invoke-Captured $app.FullName "--smoke" "smoke" "CimpleNote smoke: shown title=CimpleNote"
+          Invoke-Captured $app.FullName "--smoke" "smoke" "CimpleNote smoke: shown title=Untitled - CimpleNote"
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
@@ -370,6 +374,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
             ${{ github.workspace }}/artifacts/tst_theme_light.png
             ${{ github.workspace }}/artifacts/tst_theme_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -393,10 +401,10 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: ./.github/actions/install-qt
         with:
-          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-clang_64-qtbase-aqt-${{ env.AQT_REF }}
+          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-clang_64-qtbase-qtsvg-aqt-${{ env.AQT_REF }}
           host: mac
           arch: clang_64
-          archives: qtbase
+          archives: qtbase qtsvg
           marker: macos/lib/cmake/Qt6/Qt6Config.cmake
 
       - name: Configure, build, and test
@@ -538,6 +546,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_smoke_screen.png
             ${{ github.workspace }}/artifacts/tst_theme_light.png
             ${{ github.workspace }}/artifacts/tst_theme_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -584,10 +596,10 @@ jobs:
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: ./.github/actions/install-qt
         with:
-          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-aqt-${{ env.AQT_REF }}
+          cache-key: qt-${{ env.QT_VERSION }}-${{ runner.os }}-${{ runner.arch }}-linux_gcc_64-qtbase-icu-qtsvg-aqt-${{ env.AQT_REF }}
           host: linux
           arch: linux_gcc_64
-          archives: qtbase icu
+          archives: qtbase icu qtsvg
           marker: gcc_64/lib/cmake/Qt6/Qt6Config.cmake
 
       - name: Configure, build, and test

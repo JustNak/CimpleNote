@@ -2,8 +2,12 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QFile>
 #include <QLatin1String>
+#include <QObject>
 #include <QPalette>
+#include <QString>
+#include <QStyle>
 #include <QWidget>
 
 namespace {
@@ -79,6 +83,25 @@ QPalette makePalette(bool dark)
     return palette;
 }
 
+void repolishWidgetTree(QWidget *widget)
+{
+    if (widget == nullptr) {
+        return;
+    }
+    QStyle *style = widget->style();
+    if (style != nullptr) {
+        style->unpolish(widget);
+        style->polish(widget);
+    }
+    widget->update();
+    const QObjectList children = widget->children();
+    for (QObject *child : children) {
+        if (auto *childWidget = qobject_cast<QWidget *>(child)) {
+            repolishWidgetTree(childWidget);
+        }
+    }
+}
+
 } // namespace
 
 QPalette Theme::paletteFor(Qt::ColorScheme scheme)
@@ -89,6 +112,30 @@ QPalette Theme::paletteFor(Qt::ColorScheme scheme)
     return makePalette(false);
 }
 
+QColor Theme::frameBg(const QPalette &palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    const QColor base = palette.color(QPalette::Base);
+    return window.lightness() <= base.lightness() ? window : base;
+}
+
+QColor Theme::sidebarRowBg(const QPalette &palette)
+{
+    return palette.color(QPalette::AlternateBase);
+}
+
+QColor Theme::surfaceBg(const QPalette &palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    const QColor base = palette.color(QPalette::Base);
+    return window.lightness() >= base.lightness() ? window : base;
+}
+
+QColor Theme::surfaceBorder(const QPalette &palette)
+{
+    return palette.color(QPalette::Midlight);
+}
+
 void Theme::apply(Qt::ColorScheme scheme)
 {
     QApplication *app = qApp;
@@ -97,9 +144,27 @@ void Theme::apply(Qt::ColorScheme scheme)
     }
     const QPalette palette = paletteFor(scheme);
     app->setPalette(palette);
-    const QWidgetList widgets = app->allWidgets();
-    for (QWidget *widget : widgets) {
-        widget->setPalette(palette);
+
+    static QString cachedStyle;
+    if (cachedStyle.isEmpty()) {
+        QFile style(QStringLiteral(":/style/app.qss"));
+        if (style.open(QIODevice::ReadOnly)) {
+            cachedStyle = QString::fromUtf8(style.readAll());
+        }
     }
-    app->setStyleSheet(app->styleSheet());
+    if (cachedStyle.isEmpty()) {
+        return;
+    }
+    if (app->styleSheet().isEmpty()) {
+        app->setStyleSheet(cachedStyle);
+        return;
+    }
+    // setStyleSheet() on an already-installed sheet calls
+    // QStyleSheetStyle::repolish(qApp), which drops every rule cache and
+    // re-parses app.qss. That updates palette() refs but exceeds the 16 ms
+    // Linux sanitizer budget. Unpolish/polish the live tree instead.
+    const QWidgetList tops = app->topLevelWidgets();
+    for (QWidget *top : tops) {
+        repolishWidgetTree(top);
+    }
 }

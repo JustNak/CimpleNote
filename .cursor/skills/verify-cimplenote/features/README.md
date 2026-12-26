@@ -40,3 +40,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Window](./window.md) covers opening the editor and typing into it.
+- [Tabs](./tabs.md) covers the integrated title-bar row, hamburger menu, and multi-tab editor.
+- [Theme](./theme.md) covers Fusion palette install, live Light/Dark switch, and theme grabs.

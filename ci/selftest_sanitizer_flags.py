@@ -537,7 +537,9 @@ def main():
         expected_dir = checker.default_expected_dir()
         tus, pin_errors = checker.load_expected_translation_units(expected_dir)
         expected_union = [
+            "src/app/Icons.cpp",
             "src/app/MainWindow.cpp",
+            "src/app/TabButton.cpp",
             "src/app/Theme.cpp",
             "src/app/main.cpp",
             "src/core/Document.cpp",
@@ -546,6 +548,7 @@ def main():
             "tests/tst_core.cpp",
             "tests/tst_perf_editor.cpp",
             "tests/tst_perf_startup.cpp",
+            "tests/tst_shell.cpp",
             "tests/tst_smoke.cpp",
             "tests/tst_storage.cpp",
             "tests/tst_theme.cpp",
@@ -969,6 +972,7 @@ def main():
                 "PASS link CimpleNote allowlist",
                 "PASS link tst_smoke allowlist",
                 "PASS link tst_theme allowlist",
+                "PASS link tst_shell allowlist",
             ],
             False,
             core_pass_pins,
@@ -1003,6 +1007,7 @@ def main():
                 "FAIL link CimpleNote contains token " + core_archive,
                 "PASS link tst_smoke allowlist",
                 "PASS link tst_theme allowlist",
+                "PASS link tst_shell allowlist",
             ],
             True,
         ))

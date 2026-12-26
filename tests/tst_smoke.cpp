@@ -423,12 +423,16 @@ void SmokeTest::showsEmptyEditor()
 
     QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
     QVERIFY(window.isVisible());
-    QCOMPARE(window.windowTitle(), QStringLiteral("CimpleNote"));
+    QCOMPARE(window.windowTitle(), QStringLiteral("Untitled - CimpleNote"));
     QCOMPARE(window.objectName(), QStringLiteral("mainWindow"));
+
+    QWidget *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
+    QVERIFY(shell != nullptr);
+    QCOMPARE(window.centralWidget(), shell);
 
     QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
-    QCOMPARE(static_cast<QWidget *>(editor), window.centralWidget());
+    QVERIFY(shell->isAncestorOf(editor));
     QCOMPARE(editor->toPlainText(), QStringLiteral(""));
 
     QString fontError;

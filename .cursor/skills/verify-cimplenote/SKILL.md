@@ -23,7 +23,7 @@ From the repository root, with `CMAKE_PREFIX_PATH` pointing at the directory tha
 cmake --workflow --preset linux-debug
 ```
 
-The binary is `build/linux-debug/src/app/CimpleNote`. Ready means an offscreen `--smoke` run exits 0 and prints exactly `CimpleNote smoke: shown title=CimpleNote`. That path shows the window and waits until it is exposed. There is no database and no seed data.
+The binary is `build/linux-debug/src/app/CimpleNote`. Ready means an offscreen `--smoke` run exits 0 and prints exactly `CimpleNote smoke: shown title=Untitled - CimpleNote`. That path shows the window and waits until it is exposed. There is no database and no seed data.
 
 ```sh
 export LD_LIBRARY_PATH="${CMAKE_PREFIX_PATH}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"

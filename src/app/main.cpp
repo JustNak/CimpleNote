@@ -77,7 +77,7 @@ int runSmoke(MainWindow &window)
         return 1;
     }
     const QString line = QStringLiteral("CimpleNote smoke: shown title=") + window.windowTitle();
-    if (line != QStringLiteral("CimpleNote smoke: shown title=CimpleNote")) {
+    if (line != QStringLiteral("CimpleNote smoke: shown title=Untitled - CimpleNote")) {
         return 1;
     }
     if (!writeStdoutLine(line)) {
