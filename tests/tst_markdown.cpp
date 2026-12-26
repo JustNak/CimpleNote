@@ -492,6 +492,44 @@ void testCheckerR1()
     CHECK(round.fenceLength() == 70);
     CHECK(round.tableCandidate());
     CHECK(round.toInt() >= 0);
+
+    const std::string nest3 =
+        "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n  - b\n    - c", nest3);
+    CHECK_HTML("- outer\n    - inner",
+               "<ul>\n<li>outer\n<ul>\n<li>inner</li>\n</ul>\n</li>\n</ul>\n");
+    CHECK_HTML("- a\n\t- b", "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n");
+    CHECK(MarkdownEngine::renderHtml("- a\n  - b\n    - c").find("</li>\n<ul>") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("- a\n  - b\n    - c").find("<p>") == std::string::npos);
+    {
+        const ScanResult la = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(hasKind(la.spans, SpanKind::ListMarker));
+        const ScanResult lb = MarkdownEngine::scanLine("  - b", la.outState);
+        CHECK(hasKind(lb.spans, SpanKind::ListMarker));
+        const ScanResult lc = MarkdownEngine::scanLine("    - c", lb.outState);
+        CHECK(hasKind(lc.spans, SpanKind::ListMarker));
+        const ScanResult lo = MarkdownEngine::scanLine("- outer", BlockState::none());
+        const ScanResult li = MarkdownEngine::scanLine("    - inner", lo.outState);
+        CHECK(hasKind(li.spans, SpanKind::ListMarker));
+        const ScanResult ta = MarkdownEngine::scanLine("- a", BlockState::none());
+        const ScanResult tb = MarkdownEngine::scanLine("\t- b", ta.outState);
+        CHECK(hasKind(tb.spans, SpanKind::ListMarker));
+    }
+
+    const std::string unpipedTable =
+        "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+        "<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n";
+    CHECK_HTML("a | b\n--- | ---\n1 | 2", unpipedTable);
+    {
+        const ScanResult hdr = MarkdownEngine::scanLine("a | b", BlockState::none());
+        CHECK(hasKind(hdr.spans, SpanKind::Table));
+        CHECK(hdr.outState.tableCandidate());
+        const ScanResult delim = MarkdownEngine::scanLine("--- | ---", hdr.outState);
+        CHECK(hasKind(delim.spans, SpanKind::Table));
+        CHECK(delim.outState.inTable());
+        const ScanResult body = MarkdownEngine::scanLine("1 | 2", delim.outState);
+        CHECK(hasKind(body.spans, SpanKind::Table));
+    }
 }
 
 } // namespace

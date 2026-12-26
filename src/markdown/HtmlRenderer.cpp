@@ -447,6 +447,17 @@ std::string HtmlRenderer::render(std::string_view doc)
                 ++li;
                 continue;
             }
+            if (std::memchr(rest.data(), '|', rest.size()) != nullptr && isTableDelimiterRow(next)) {
+                closePara(out, st);
+                finishTable();
+                closeListsTo(out, st, 0);
+                splitCells(rest, cells);
+                out += "<table>\n<thead>\n";
+                emitRow(out, cells, true);
+                tableOpen = true;
+                tableHead = true;
+                continue;
+            }
             finishTable();
             if (!anyPara(st)) {
                 openPara(out, st);
@@ -537,7 +548,7 @@ std::string HtmlRenderer::render(std::string_view doc)
         }
 
         const ListMatch list = matchList(rest, 0);
-        if (list.ok && indent < 4) {
+        if (list.ok && (indent < 4 || listDepth(st) > 0)) {
             finishTable();
             closePara(out, st);
             const int wantDepth = 1 + [&]() {

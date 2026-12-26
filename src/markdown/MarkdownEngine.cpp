@@ -215,7 +215,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
     const ListMatch list = matchList(rest, 0);
     std::size_t bodyAt = 0;
     countIndent(rest, bodyAt);
-    if (list.ok) {
+    if (list.ok && (list.markerIndent < 4 || inState.listDepth() > 0)) {
         addSpan(r.spans, u32(index + list.markerAt), u32(index + list.afterMarker), SpanKind::ListMarker);
         if (list.task) {
             addSpan(r.spans, u32(index + list.taskAt), u32(index + list.taskAt + 3), SpanKind::TaskMarker);
