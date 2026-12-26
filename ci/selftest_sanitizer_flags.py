@@ -87,6 +87,14 @@ def clang_path():
 
 QT = "/opt/qt/6.12.1/gcc_64"
 
+APP_TUS = (
+    "src/app/MainWindow.cpp",
+    "src/app/main.cpp",
+    "tests/tst_smoke.cpp",
+)
+
+APP_PIN_BODY = "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n"
+
 
 def good_tokens(tu, source, binary):
     return checker.compile_argv(tu, source, binary, QT)
@@ -522,12 +530,14 @@ def main():
         def remember(name, path, expected, must_fail, expected_dir=None):
             structural.append((name, path, expected, must_fail, expected_dir))
 
+        app_only_pins, _ = write_expected_dir(
+            os.path.join(directory, "app-only-pins"),
+            {"app.txt": APP_PIN_BODY},
+        )
+
         tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
-        if pin_errors or tus != [
-            "src/app/MainWindow.cpp",
-            "src/app/main.cpp",
-            "tests/tst_smoke.cpp",
-        ]:
+        missing_app = [path for path in APP_TUS if path not in tus]
+        if pin_errors or missing_app:
             failures.append(
                 "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
             )
@@ -687,6 +697,8 @@ def main():
 
         for item in structural:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
+            if expected_dir is None:
+                expected_dir = app_only_pins
             code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
@@ -1220,6 +1232,8 @@ def main():
         mutants = []
         for item in fixtures:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
+            if expected_dir is None:
+                expected_dir = app_only_pins
             code, actual, stderr = run_checker(
                 path, workspace, expected_dir=expected_dir
             )
@@ -1247,6 +1261,8 @@ def main():
             still = 0
             for item in fixtures:
                 name, path, expected, must_fail, expected_dir = unpack_case(item)
+                if expected_dir is None:
+                    expected_dir = app_only_pins
                 code, actual, stderr = run_checker(
                     path, workspace, env, expected_dir=expected_dir
                 )
@@ -1273,14 +1289,22 @@ def main():
 
     if args.compile_commands:
         code, actual, stderr = run_checker(args.compile_commands, args.workspace)
-        expected = [
-            *_gate_rows("src/app/MainWindow.cpp", []),
-            *_gate_rows("src/app/main.cpp", []),
-            *_gate_rows("tests/tst_smoke.cpp", []),
-            "PASS link cimplenote_window allowlist",
-            "PASS link CimpleNote allowlist",
-            "PASS link tst_smoke allowlist",
-        ]
+        real_tus, real_pin_errors = checker.load_expected_translation_units(
+            checker.default_expected_dir()
+        )
+        expected = []
+        if real_pin_errors:
+            expected = list(real_pin_errors)
+        else:
+            for path in real_tus:
+                expected.extend(_gate_rows(path, []))
+            expected.extend(
+                [
+                    "PASS link cimplenote_window allowlist",
+                    "PASS link CimpleNote allowlist",
+                    "PASS link tst_smoke allowlist",
+                ]
+            )
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)
         else:

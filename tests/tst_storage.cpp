@@ -238,14 +238,20 @@ void StorageTest::readOnlyDirectoryLeavesOriginal()
     QCOMPARE(sha256Of(readAll(path)), before);
     QCOMPARE(leftoverTemps(dir.path()), QStringList());
 #else
-    const std::wstring dirWide = QDir::toNativeSeparators(dir.path()).toStdWString();
-    QVERIFY(SetFileAttributesW(dirWide.c_str(), FILE_ATTRIBUTE_READONLY) != 0);
+    const std::wstring wide = QDir::toNativeSeparators(path).toStdWString();
+    const HANDLE lock = CreateFileW(
+        wide.c_str(),
+        GENERIC_READ,
+        0,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    QVERIFY(lock != INVALID_HANDLE_VALUE);
     QString error;
     const bool ok = SafeWrite::write(path, QByteArrayLiteral("replacement"), &error);
-    QVERIFY(SetFileAttributesW(dirWide.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
-    if (ok) {
-        QSKIP("this Windows directory still allowed a replace");
-    }
+    CloseHandle(lock);
+    QVERIFY(!ok);
     QVERIFY(!error.isEmpty());
     QCOMPARE(sha256Of(readAll(path)), before);
     QCOMPARE(leftoverTemps(dir.path()), QStringList());

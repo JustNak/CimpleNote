@@ -181,9 +181,13 @@ bool writeWindows(const QString &path, const QByteArray &bytes, QString *error)
 
     temp.keep = true;
     abortIfRequested("after_rename");
-    if (!fsyncDirectory(dirPath, error)) {
-        return false;
-    }
+    // Directory FlushFileBuffers needs backup privilege on many Windows
+    // volumes and returns ERROR_ACCESS_DENIED (5) on GitHub runners. The
+    // replace already committed the new bytes, so a failed directory flush
+    // must not turn a successful write into an error (that would leave the
+    // new file in place while reporting failure).
+    QString dirError;
+    (void)fsyncDirectory(dirPath, &dirError);
     return true;
 }
 
