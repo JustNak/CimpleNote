@@ -144,6 +144,80 @@ bool colorNear(const QColor &got, const QColor &want, int slop)
         && qAbs(got.blue() - want.blue()) <= slop;
 }
 
+int colorDist2(const QColor &a, const QColor &b)
+{
+    const int dr = a.red() - b.red();
+    const int dg = a.green() - b.green();
+    const int db = a.blue() - b.blue();
+    return dr * dr + dg * dg + db * db;
+}
+
+void assertActiveTabPill(QWidget &window, Qt::ColorScheme scheme)
+{
+    const bool dark = scheme == Qt::ColorScheme::Dark;
+    const QPalette palette = Theme::paletteFor(scheme);
+    const QColor light = palette.color(QPalette::Light);
+    const QColor base = palette.color(QPalette::Base);
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(titleRow != nullptr);
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(tabBar->count() > 0);
+    const QRect tab = tabBar->tabRect(tabBar->currentIndex());
+    QVERIFY(tab.isValid());
+    QCOMPARE(tabBar->height(), titleRow->height());
+    QVERIFY2(qAbs(tab.height() - titleRow->height()) <= 1,
+             qPrintable(QStringLiteral("tabRect height %1 row %2").arg(tab.height()).arg(titleRow->height())));
+
+    const QImage image = window.grab().toImage();
+    QVERIFY2(!image.isNull(), "FAIL grab for tab pill scan");
+    const qreal dpr = image.devicePixelRatio();
+    const int sampleX = tab.center().x();
+    auto isLightFill = [&](const QColor &pixel) {
+        return colorNear(pixel, light, 6) && colorDist2(pixel, light) <= colorDist2(pixel, base);
+    };
+    int first = -1;
+    int last = -1;
+    for (int y = 0; y < titleRow->height(); ++y) {
+        const QPoint inWindow = tabBar->mapTo(&window, QPoint(sampleX, y));
+        const int px = qBound(0, qRound(static_cast<qreal>(inWindow.x()) * dpr), image.width() - 1);
+        const int py = qBound(0, qRound(static_cast<qreal>(inWindow.y()) * dpr), image.height() - 1);
+        const QColor pixel = image.pixelColor(px, py);
+        if (isLightFill(pixel)) {
+            if (first < 0) {
+                first = y;
+            }
+            last = y;
+        }
+    }
+    qInfo().noquote() << (dark ? "dark" : "light") << "pill span" << first << ".." << last
+                      << "x" << sampleX << "row" << titleRow->height();
+    QVERIFY2(first >= 0 && last >= first, "FAIL active tab has no Light pill pixels");
+    const int expectedTop = 4;
+    const int expectedBottom = titleRow->height() - 5;
+    const int expectedHeight = titleRow->height() - 8;
+    const int expectedCenter = titleRow->height() / 2;
+    QVERIFY2(qAbs(first - expectedTop) <= 1,
+             qPrintable(QStringLiteral("pill top %1 want %2").arg(first).arg(expectedTop)));
+    QVERIFY2(qAbs(last - expectedBottom) <= 1,
+             qPrintable(QStringLiteral("pill bottom %1 want %2").arg(last).arg(expectedBottom)));
+    QVERIFY2(qAbs((last - first + 1) - expectedHeight) <= 1,
+             qPrintable(QStringLiteral("pill height %1 want %2").arg(last - first + 1).arg(expectedHeight)));
+    const int center = qRound(0.5 * static_cast<qreal>(first + last));
+    QVERIFY2(qAbs(center - expectedCenter) <= 1,
+             qPrintable(QStringLiteral("pill centre %1 want %2").arg(center).arg(expectedCenter)));
+
+    const int fillY = expectedTop + 4;
+    const QPoint fillWindow = tabBar->mapTo(&window, QPoint(sampleX, fillY));
+    const int fx = qBound(0, qRound(static_cast<qreal>(fillWindow.x()) * dpr), image.width() - 1);
+    const int fy = qBound(0, qRound(static_cast<qreal>(fillWindow.y()) * dpr), image.height() - 1);
+    const QColor pillPx = image.pixelColor(fx, fy);
+    qInfo().noquote() << (dark ? "dark" : "light") << "pill fill" << pillPx.name() << "at" << sampleX
+                      << fillY;
+    QVERIFY2(colorNear(pillPx, light, 6) && colorDist2(pillPx, light) <= colorDist2(pillPx, base),
+             qPrintable(QStringLiteral("pill fill %1 want %2").arg(pillPx.name(), light.name())));
+}
+
 void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 {
     const bool dark = scheme == Qt::ColorScheme::Dark;
@@ -176,6 +250,7 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
         QVERIFY2(qGray(titlePx.rgb()) > 220, "FAIL titleRow stayed dark after Light apply");
         QVERIFY2(qGray(editorPx.rgb()) > 220, "FAIL editor canvas stayed dark after Light apply");
     }
+    assertActiveTabPill(window, scheme);
 
     if (!sidebar->isVisible()) {
         return;
@@ -446,10 +521,17 @@ void ShellTest::sizesAndElide()
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->tabText(0).size(), 300);
     QVERIFY(tabBar->tabRect(0).width() <= 200);
+    QCOMPARE(tabBar->height(), titleRow->height());
+    QCOMPARE(tabBar->tabRect(0).height(), titleRow->height());
 
     auto *button = tabButtonAt(tabBar, 0);
     QVERIFY(button != nullptr);
     QCOMPARE(button->size(), QSize(16, 16));
+    const int buttonCenter = button->mapTo(titleRow, button->rect().center()).y();
+    QVERIFY2(qAbs(buttonCenter - titleRow->height() / 2) <= 1,
+             qPrintable(QStringLiteral("TabButton centre y=%1 want %2")
+                            .arg(buttonCenter)
+                            .arg(titleRow->height() / 2)));
 }
 
 void ShellTest::tooltipsAndSaveEnabled()
@@ -912,6 +994,18 @@ void ShellTest::ctrlWAndCtrlQ()
     QTest::keySequence(&window, closeKey);
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 1);
+
+    QPlainTextEdit *dirty = editorAt(window, 0);
+    QVERIFY(dirty != nullptr);
+    QTest::keyClicks(dirty, QStringLiteral("keep-quit"));
+    QVERIFY(dirty->document()->isModified());
+    QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Cancel, QStringLiteral("keep-quit")); });
+    QTest::keySequence(&window, QKeySequence(QStringLiteral("Ctrl+Q")));
+    QCoreApplication::processEvents();
+    QVERIFY(window.isVisible());
+    QCOMPARE(tabBar->count(), 1);
+    QCOMPARE(dirty->toPlainText(), QStringLiteral("keep-quit"));
+    QVERIFY(dirty->document()->isModified());
 }
 
 void ShellTest::duplicateOpenSwitches()
@@ -975,6 +1069,40 @@ void ShellTest::linuxDesktopChrome()
         return window.findChildren<QAbstractButton *>(name).size();
     };
 
+    auto assertTopBandAndPillClick = [](MainWindow &window, QWidget *frame) {
+        QVERIFY(frame != nullptr);
+        window.resize(800, 600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+        QCoreApplication::processEvents();
+        QVERIFY(frame->isVisible());
+        const QRegion expected =
+            QRegion(frame->rect()).subtracted(QRegion(frame->rect().adjusted(6, 4, -6, -6)));
+        QCOMPARE(frame->mask(), expected);
+
+        auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+        auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+        QVERIFY(tabBar != nullptr);
+        QVERIFY(newTabAction != nullptr);
+        newTabAction->trigger();
+        QCoreApplication::processEvents();
+        QCOMPARE(tabBar->count(), 2);
+        QCOMPARE(tabBar->currentIndex(), 1);
+        const QRect firstTab = tabBar->tabRect(0);
+        QVERIFY(firstTab.isValid());
+        const QPoint inBar(firstTab.center().x(), 5);
+        const QPoint inWindow = tabBar->mapTo(&window, inBar);
+        QWidget *hit = window.childAt(inWindow);
+        QVERIFY2(hit != nullptr, "FAIL childAt(y=5) was null");
+        QVERIFY2(hit == tabBar || tabBar->isAncestorOf(hit),
+                 qPrintable(QStringLiteral("y=5 hit %1").arg(hit->objectName())));
+        QVERIFY(hit != frame);
+        QVERIFY(!frame->isAncestorOf(hit));
+        QTest::mouseClick(tabBar, Qt::LeftButton, Qt::NoModifier, inBar);
+        QCoreApplication::processEvents();
+        QCOMPARE(tabBar->currentIndex(), 0);
+    };
+
     {
         qputenv("XDG_CURRENT_DESKTOP", "KDE");
         qputenv("XDG_SESSION_DESKTOP", "KDE");
@@ -983,12 +1111,7 @@ void ShellTest::linuxDesktopChrome()
         QCOMPARE(countNamed(window, QStringLiteral("captionMaximize")), 1);
         QCOMPARE(countNamed(window, QStringLiteral("captionClose")), 1);
         auto *frame = window.findChild<QWidget *>(QStringLiteral("resizeFrame"));
-        QVERIFY(frame != nullptr);
-        window.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
-        QVERIFY(frame->isVisible());
-        QCOMPARE(frame->mask().subtracted(QRegion(frame->rect().adjusted(6, 4, -6, -6))).isEmpty(),
-                 false);
+        assertTopBandAndPillClick(window, frame);
     }
 
     {
@@ -999,10 +1122,7 @@ void ShellTest::linuxDesktopChrome()
         QCOMPARE(countNamed(window, QStringLiteral("captionMaximize")), 0);
         QCOMPARE(countNamed(window, QStringLiteral("captionClose")), 1);
         auto *frame = window.findChild<QWidget *>(QStringLiteral("resizeFrame"));
-        QVERIFY(frame != nullptr);
-        window.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
-        QVERIFY(frame->isVisible());
+        assertTopBandAndPillClick(window, frame);
     }
 
     {

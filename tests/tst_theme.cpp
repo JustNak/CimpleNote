@@ -13,6 +13,7 @@
 #include <QPlainTextEdit>
 #include <QPoint>
 #include <QString>
+#include <QTabBar>
 #include <QTest>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -81,6 +82,17 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
         QVERIFY2(qGray(titlePx.rgb()) > 220, "FAIL titleRow stayed dark after Light apply");
         QVERIFY2(qGray(editorPx.rgb()) > 220, "FAIL editor canvas stayed dark after Light apply");
     }
+
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(tabBar->count() > 0);
+    const QRect tab = tabBar->tabRect(tabBar->currentIndex());
+    const QColor light = palette.color(QPalette::Light);
+    const QColor pillPx =
+        sampleWindowPixel(window, tabBar, QPoint(tab.center().x(), 8));
+    qInfo().noquote() << (dark ? "dark" : "light") << "pill" << pillPx.name();
+    QVERIFY2(colorNear(pillPx, light, 6),
+             qPrintable(QStringLiteral("pill fill %1 want %2").arg(pillPx.name(), light.name())));
 
     const bool restoreHidden = !sidebar->isVisible();
     if (restoreHidden) {

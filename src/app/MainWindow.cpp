@@ -67,11 +67,6 @@ QList<QKeySequence> shortcutsWithPreferred(const QKeySequence &preferred,
     return sequences;
 }
 
-int tabPillHeight()
-{
-    return titleRowHeight() - 8;
-}
-
 QIcon sidebarModifiedIcon(const QPalette &palette)
 {
     const int size = 16;
@@ -203,7 +198,7 @@ protected:
         if (size.width() > 200) {
             size.setWidth(200);
         }
-        size.setHeight(tabPillHeight());
+        size.setHeight(titleRowHeight());
         return size;
     }
 };
