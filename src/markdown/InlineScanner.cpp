@@ -4,12 +4,62 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <utility>
 
 namespace cimplenote {
 namespace {
 
-constexpr std::size_t kMaxTick = 32;
+constexpr std::array<std::uint8_t, 256> makeHtmlSpecial() noexcept
+{
+    std::array<std::uint8_t, 256> t{};
+    t[static_cast<unsigned char>('&')] = 1;
+    t[static_cast<unsigned char>('<')] = 2;
+    t[static_cast<unsigned char>('>')] = 3;
+    t[static_cast<unsigned char>('"')] = 4;
+    t[static_cast<unsigned char>('\'')] = 5;
+    return t;
+}
+
+constexpr std::array<std::uint8_t, 256> makeInlineMark() noexcept
+{
+    std::array<std::uint8_t, 256> t{};
+    t[static_cast<unsigned char>('*')] = 1;
+    t[static_cast<unsigned char>('_')] = 1;
+    t[static_cast<unsigned char>('~')] = 1;
+    t[static_cast<unsigned char>('`')] = 1;
+    t[static_cast<unsigned char>('[')] = 1;
+    t[static_cast<unsigned char>(']')] = 1;
+    t[static_cast<unsigned char>('!')] = 1;
+    t[static_cast<unsigned char>('<')] = 1;
+    t[static_cast<unsigned char>('\\')] = 1;
+    return t;
+}
+
+constexpr std::array<std::uint8_t, 256> makeOtherMark() noexcept
+{
+    std::array<std::uint8_t, 256> t{};
+    t[static_cast<unsigned char>('\\')] = 1;
+    t[static_cast<unsigned char>('<')] = 1;
+    t[static_cast<unsigned char>('!')] = 1;
+    t[static_cast<unsigned char>('[')] = 1;
+    t[static_cast<unsigned char>(']')] = 1;
+    return t;
+}
+
+constexpr std::array<std::uint8_t, 256> makeDelimMark() noexcept
+{
+    std::array<std::uint8_t, 256> t{};
+    t[static_cast<unsigned char>('*')] = 1;
+    t[static_cast<unsigned char>('_')] = 1;
+    t[static_cast<unsigned char>('~')] = 1;
+    return t;
+}
+
+alignas(64) constexpr std::array<std::uint8_t, 256> kSpecial = makeHtmlSpecial();
+alignas(64) constexpr std::array<std::uint8_t, 256> kInlineMark = makeInlineMark();
+alignas(64) constexpr std::array<std::uint8_t, 256> kOtherMark = makeOtherMark();
+alignas(64) constexpr std::array<std::uint8_t, 256> kDelimMark = makeDelimMark();
 
 struct TickRun {
     std::uint32_t pos = 0;
@@ -211,13 +261,94 @@ std::size_t parseUrl(std::string_view s, std::size_t i, std::size_t& hrefLo, std
     return i + 1;
 }
 
-void collectAtoms(std::string_view s, std::vector<TickRun>& ticks, std::vector<Atom>& atoms,
-                  std::vector<char>& taken)
+void hideTaken(std::vector<char>& taken, std::size_t lo, std::size_t hi) noexcept
+{
+    if (hi > lo && hi <= taken.size()) {
+        std::memset(taken.data() + lo, 1, hi - lo);
+    }
+}
+
+void collectTicks(std::string_view s, std::vector<TickRun>& ticks, const std::vector<char>& taken)
+{
+    ticks.clear();
+    const char* const p = s.data();
+    const std::size_t n = s.size();
+    std::size_t i = 0;
+    while (i < n) {
+        const char* hit = static_cast<const char*>(std::memchr(p + i, '`', n - i));
+        if (hit == nullptr) {
+            break;
+        }
+        i = static_cast<std::size_t>(hit - p);
+        if (taken[i] != 0) {
+            ++i;
+            continue;
+        }
+        const std::size_t start = i;
+        while (i < n && p[i] == '`') {
+            ++i;
+        }
+        TickRun r;
+        r.pos = u32(start);
+        const std::size_t len = i - start;
+        r.len = static_cast<std::uint16_t>(len > 0xffffu ? 0xffffu : len);
+        ticks.push_back(r);
+    }
+}
+
+void matchCodeAtoms(std::string_view s, const std::vector<TickRun>& runs, std::vector<Atom>& atoms,
+                    std::vector<char>& taken, std::vector<int>& nextSame, std::vector<int>& nextOf)
+{
+    const int rc = static_cast<int>(runs.size());
+    int maxLen = 0;
+    for (const TickRun& r : runs) {
+        if (static_cast<int>(r.len) > maxLen) {
+            maxLen = static_cast<int>(r.len);
+        }
+    }
+    nextOf.assign(static_cast<std::size_t>(maxLen) + 1, -1);
+    nextSame.assign(runs.size(), -1);
+    for (int i = rc - 1; i >= 0; --i) {
+        const int len = static_cast<int>(runs[static_cast<std::size_t>(i)].len);
+        nextSame[static_cast<std::size_t>(i)] = nextOf[static_cast<std::size_t>(len)];
+        nextOf[static_cast<std::size_t>(len)] = i;
+    }
+    for (int i = 0; i < rc; ++i) {
+        const TickRun& open = runs[static_cast<std::size_t>(i)];
+        if (taken[open.pos] != 0) {
+            continue;
+        }
+        int nxt = nextSame[static_cast<std::size_t>(i)];
+        while (nxt >= 0) {
+            const TickRun& close = runs[static_cast<std::size_t>(nxt)];
+            if (taken[close.pos] == 0) {
+                Atom a;
+                a.kind = Atom::Kind::Code;
+                a.start = open.pos;
+                a.end = close.pos + close.len;
+                a.innerStart = open.pos + open.len;
+                a.innerEnd = close.pos;
+                if (a.innerEnd > a.innerStart && s[a.innerStart] == ' ' && s[a.innerEnd - 1] == ' '
+                    && a.innerEnd - a.innerStart >= 3) {
+                    ++a.innerStart;
+                    --a.innerEnd;
+                }
+                atoms.push_back(a);
+                hideTaken(taken, a.start, a.end);
+                break;
+            }
+            nxt = nextSame[static_cast<std::size_t>(nxt)];
+        }
+    }
+}
+
+void collectOtherAtoms(std::string_view s, std::vector<Atom>& atoms, std::vector<char>& taken,
+                       std::vector<std::uint32_t>& brPos, std::vector<char>& brImg)
 {
     const std::size_t n = s.size();
-    ticks.clear();
-    atoms.clear();
-    if (n >= 2 && s[n - 1] == ' ' && s[n - 2] == ' ') {
+    brPos.clear();
+    brImg.clear();
+    if (n >= 2 && s[n - 1] == ' ' && s[n - 2] == ' ' && taken[n - 1] == 0 && taken[n - 2] == 0) {
         Atom a;
         a.kind = Atom::Kind::HardBreak;
         a.start = u32(n - 2);
@@ -226,13 +357,17 @@ void collectAtoms(std::string_view s, std::vector<TickRun>& ticks, std::vector<A
         taken[n - 2] = 1;
         taken[n - 1] = 1;
     }
-    std::size_t openAt = n;
-    bool image = false;
     std::size_t i = 0;
+    const auto* up = reinterpret_cast<const unsigned char*>(s.data());
     while (i < n) {
-        if (taken[i] != 0) {
+        while (i < n && taken[i] != 0) {
             ++i;
-            continue;
+        }
+        while (i < n && taken[i] == 0 && kOtherMark[up[i]] == 0) {
+            ++i;
+        }
+        if (i >= n) {
+            break;
         }
         const char ch = s[i];
         if (ch == '\\') {
@@ -261,18 +396,6 @@ void collectAtoms(std::string_view s, std::vector<TickRun>& ticks, std::vector<A
             ++i;
             continue;
         }
-        if (ch == '`') {
-            const std::size_t start = i;
-            while (i < n && s[i] == '`') {
-                ++i;
-            }
-            TickRun r;
-            r.pos = u32(start);
-            const std::size_t len = i - start;
-            r.len = static_cast<std::uint16_t>(len > 0xffffu ? 0xffffu : len);
-            ticks.push_back(r);
-            continue;
-        }
         if (ch == '<' && startsScheme(s, i + 1)) {
             std::size_t j = i + 1;
             while (j < n && s[j] != '>' && s[j] != '<' && !isWs(s[j])) {
@@ -288,105 +411,57 @@ void collectAtoms(std::string_view s, std::vector<TickRun>& ticks, std::vector<A
                 a.hrefStart = a.innerStart;
                 a.hrefEnd = a.innerEnd;
                 atoms.push_back(a);
-                for (std::size_t p = i; p <= j; ++p) {
-                    taken[p] = 1;
-                }
+                hideTaken(taken, i, j + 1);
                 i = j + 1;
                 continue;
             }
         }
         if (ch == '!' && i + 1 < n && s[i + 1] == '[' && taken[i + 1] == 0) {
-            openAt = i;
-            image = true;
+            brPos.push_back(u32(i));
+            brImg.push_back(1);
             i += 2;
             continue;
         }
         if (ch == '[') {
-            openAt = i;
-            image = false;
+            brPos.push_back(u32(i));
+            brImg.push_back(0);
             ++i;
             continue;
         }
-        if (ch == ']' && openAt < n && i + 1 < n && s[i + 1] == '(' && taken[openAt] == 0) {
-            std::size_t hrefLo = 0;
-            std::size_t hrefHi = 0;
-            const std::size_t after = parseUrl(s, i + 1, hrefLo, hrefHi);
-            if (after != 0) {
-                bool blocked = false;
-                for (std::size_t p = openAt; p < after; ++p) {
-                    if (taken[p] != 0) {
-                        blocked = true;
-                        break;
-                    }
-                }
-                if (!blocked) {
-                    const std::size_t textOpen = image ? openAt + 1 : openAt;
+        if (ch == ']' && !brPos.empty()) {
+            const std::uint32_t openAt = brPos.back();
+            const bool image = brImg.back() != 0;
+            brPos.pop_back();
+            brImg.pop_back();
+            if (taken[openAt] == 0 && i + 1 < n && s[i + 1] == '(') {
+                std::size_t hrefLo = 0;
+                std::size_t hrefHi = 0;
+                const std::size_t after = parseUrl(s, i + 1, hrefLo, hrefHi);
+                if (after != 0) {
+                    const std::size_t textOpen = image ? static_cast<std::size_t>(openAt) + 1
+                                                       : static_cast<std::size_t>(openAt);
                     Atom a;
                     a.kind = image ? Atom::Kind::Image : Atom::Kind::Link;
-                    a.start = u32(openAt);
+                    a.start = openAt;
                     a.end = u32(after);
                     a.innerStart = u32(textOpen + 1);
                     a.innerEnd = u32(i);
                     a.hrefStart = u32(hrefLo);
                     a.hrefEnd = u32(hrefHi);
                     atoms.push_back(a);
-                    for (std::size_t p = openAt; p < after; ++p) {
-                        taken[p] = 1;
+                    hideTaken(taken, openAt, after);
+                    while (!brPos.empty() && brPos.back() >= openAt) {
+                        brPos.pop_back();
+                        brImg.pop_back();
                     }
                     i = after;
-                    openAt = n;
                     continue;
                 }
             }
-            openAt = n;
-        }
-        ++i;
-    }
-}
-
-void matchCodeAtoms(std::string_view s, const std::vector<TickRun>& runs, std::vector<Atom>& atoms,
-                    std::vector<char>& taken, std::vector<int>& nextSame)
-{
-    const int rc = static_cast<int>(runs.size());
-    std::array<int, kMaxTick + 1> nextOf{};
-    nextOf.fill(-1);
-    nextSame.assign(runs.size(), -1);
-    for (int i = rc - 1; i >= 0; --i) {
-        int len = static_cast<int>(runs[static_cast<std::size_t>(i)].len);
-        if (len > static_cast<int>(kMaxTick)) {
-            len = static_cast<int>(kMaxTick);
-        }
-        nextSame[static_cast<std::size_t>(i)] = nextOf[static_cast<std::size_t>(len)];
-        nextOf[static_cast<std::size_t>(len)] = i;
-    }
-    for (int i = 0; i < rc; ++i) {
-        const TickRun& open = runs[static_cast<std::size_t>(i)];
-        if (taken[open.pos] != 0) {
+            ++i;
             continue;
         }
-        int nxt = nextSame[static_cast<std::size_t>(i)];
-        while (nxt >= 0) {
-            const TickRun& close = runs[static_cast<std::size_t>(nxt)];
-            if (taken[close.pos] == 0) {
-                Atom a;
-                a.kind = Atom::Kind::Code;
-                a.start = open.pos;
-                a.end = close.pos + close.len;
-                a.innerStart = open.pos + open.len;
-                a.innerEnd = close.pos;
-                if (a.innerEnd > a.innerStart && s[a.innerStart] == ' ' && s[a.innerEnd - 1] == ' '
-                    && a.innerEnd - a.innerStart >= 3) {
-                    ++a.innerStart;
-                    --a.innerEnd;
-                }
-                atoms.push_back(a);
-                for (std::uint32_t p = a.start; p < a.end; ++p) {
-                    taken[p] = 1;
-                }
-                break;
-            }
-            nxt = nextSame[static_cast<std::size_t>(nxt)];
-        }
+        ++i;
     }
 }
 
@@ -394,11 +469,17 @@ void collectDelims(std::string_view s, const std::vector<char>& taken, std::vect
 {
     delims.clear();
     const std::size_t n = s.size();
+    const auto* up = reinterpret_cast<const unsigned char*>(s.data());
     std::size_t i = 0;
     while (i < n) {
-        if (taken[i] != 0) {
+        while (i < n && taken[i] != 0) {
             ++i;
-            continue;
+        }
+        while (i < n && taken[i] == 0 && kDelimMark[up[i]] == 0) {
+            ++i;
+        }
+        if (i >= n) {
+            break;
         }
         const char ch = s[i];
         if (ch != '*' && ch != '_' && ch != '~') {
@@ -526,6 +607,9 @@ struct ScanData {
     std::vector<char> taken;
     std::vector<Event> events;
     std::vector<int> work;
+    std::vector<int> nextOf;
+    std::vector<std::uint32_t> brPos;
+    std::vector<char> brImg;
 };
 
 bool hasMarkup(std::string_view s) noexcept
@@ -534,20 +618,10 @@ bool hasMarkup(std::string_view s) noexcept
     if (n >= 2 && s[n - 1] == ' ' && s[n - 2] == ' ') {
         return true;
     }
-    for (char ch : s) {
-        switch (ch) {
-        case '*':
-        case '_':
-        case '~':
-        case '`':
-        case '[':
-        case '!':
-        case '<':
-        case '\\':
-        case ']':
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    for (std::size_t i = 0; i < n; ++i) {
+        if (kInlineMark[p[i]] != 0) {
             return true;
-        default:
-            break;
         }
     }
     return false;
@@ -555,12 +629,12 @@ bool hasMarkup(std::string_view s) noexcept
 
 ScanData& scanPool(int depth)
 {
-    thread_local ScanData pool[4];
+    thread_local ScanData pool[8];
     if (depth < 0) {
         depth = 0;
     }
-    if (depth > 3) {
-        depth = 3;
+    if (depth > 7) {
+        depth = 7;
     }
     return pool[depth];
 }
@@ -569,13 +643,15 @@ void prepare(std::string_view s, ScanData& d)
 {
     const std::size_t n = s.size();
     d.taken.assign(n, 0);
+    d.atoms.clear();
     d.delims.clear();
     d.pairs.clear();
     d.events.clear();
-    collectAtoms(s, d.ticks, d.atoms, d.taken);
+    collectTicks(s, d.ticks, d.taken);
     if (!d.ticks.empty()) {
-        matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.work);
+        matchCodeAtoms(s, d.ticks, d.atoms, d.taken, d.work, d.nextOf);
     }
+    collectOtherAtoms(s, d.atoms, d.taken, d.brPos, d.brImg);
     collectDelims(s, d.taken, d.delims);
     if (!d.delims.empty()) {
         matchEmphasis(d.delims, d.pairs, d.work);
@@ -661,9 +737,9 @@ void buildEvents(const ScanData& d, std::vector<Event>& ev)
 
 void scanHtml(std::string& out, std::string_view text, int depth);
 
-void flushEvents(std::string& out, const std::vector<Event>& ev, std::size_t& ei, std::uint32_t pos)
+void flushEvents(std::string& out, const Event* ev, std::size_t nEv, std::size_t& ei, std::uint32_t pos)
 {
-    while (ei < ev.size() && ev[ei].pos <= pos) {
+    while (ei < nEv && ev[ei].pos <= pos) {
         const Event& e = ev[ei];
         if (e.dir < 0) {
             out += closeTag(e.kind);
@@ -671,6 +747,57 @@ void flushEvents(std::string& out, const std::vector<Event>& ev, std::size_t& ei
             out += openTag(e.kind);
         }
         ++ei;
+    }
+}
+
+void flushEvents(std::string& out, const std::vector<Event>& ev, std::size_t& ei, std::uint32_t pos)
+{
+    flushEvents(out, ev.data(), ev.size(), ei, pos);
+}
+
+void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int depth)
+{
+    switch (a.kind) {
+    case Atom::Kind::Escape:
+        InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
+        break;
+    case Atom::Kind::HardBreak:
+        out += "<br>";
+        break;
+    case Atom::Kind::Code:
+        out += "<code>";
+        InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
+        out += "</code>";
+        break;
+    case Atom::Kind::Autolink: {
+        const std::string_view href = text.substr(a.hrefStart, a.hrefEnd - a.hrefStart);
+        if (!hrefIsSafe(href)) {
+            InlineScanner::appendEscaped(out, text.substr(a.start, a.end - a.start));
+            break;
+        }
+        out += "<a href=\"";
+        InlineScanner::appendEscaped(out, href);
+        out += "\">";
+        InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
+        out += "</a>";
+        break;
+    }
+    case Atom::Kind::Link:
+    case Atom::Kind::Image: {
+        const std::string_view href = text.substr(a.hrefStart, a.hrefEnd - a.hrefStart);
+        if (!hrefIsSafe(href)) {
+            InlineScanner::appendEscaped(out, text.substr(a.start, a.end - a.start));
+            break;
+        }
+        out += "<a href=\"";
+        InlineScanner::appendEscaped(out, href);
+        out += "\">";
+        scanHtml(out, text.substr(a.innerStart, a.innerEnd - a.innerStart), depth + 1);
+        out += "</a>";
+        break;
+    }
+    case Atom::Kind::None:
+        break;
     }
 }
 
@@ -700,39 +827,13 @@ void scanHtml(std::string& out, std::string_view text, int depth)
     std::size_t i = 0;
     while (i < n) {
         flushEvents(out, d.events, ei, u32(i));
+        while (ai < d.atoms.size() && d.atoms[ai].start < i) {
+            ++ai;
+        }
         if (ai < d.atoms.size() && d.atoms[ai].start == i) {
             const Atom a = d.atoms[ai]; // copy: nested scanHtml reuses a deeper pool, not this atom list
             ++ai;
-            switch (a.kind) {
-            case Atom::Kind::Escape:
-                InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
-                break;
-            case Atom::Kind::HardBreak:
-                out += "<br>";
-                break;
-            case Atom::Kind::Code:
-                out += "<code>";
-                InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
-                out += "</code>";
-                break;
-            case Atom::Kind::Autolink:
-                out += "<a href=\"";
-                InlineScanner::appendEscaped(out, text.substr(a.hrefStart, a.hrefEnd - a.hrefStart));
-                out += "\">";
-                InlineScanner::appendEscaped(out, text.substr(a.innerStart, a.innerEnd - a.innerStart));
-                out += "</a>";
-                break;
-            case Atom::Kind::Link:
-            case Atom::Kind::Image:
-                out += "<a href=\"";
-                InlineScanner::appendEscaped(out, text.substr(a.hrefStart, a.hrefEnd - a.hrefStart));
-                out += "\">";
-                scanHtml(out, text.substr(a.innerStart, a.innerEnd - a.innerStart), depth + 1);
-                out += "</a>";
-                break;
-            case Atom::Kind::None:
-                break;
-            }
+            emitOneAtom(out, text, a, depth);
             i = a.end;
             continue;
         }
@@ -758,35 +859,28 @@ void InlineScanner::appendEscaped(std::string& out, std::string_view text)
     if (n == 0) {
         return;
     }
-    if (text.find_first_of("&<>\"'") == std::string_view::npos) {
-        out.append(text.data(), n);
-        return;
-    }
+    const auto* p = reinterpret_cast<const unsigned char*>(text.data());
     std::size_t i = 0;
     while (i < n) {
         std::size_t j = i;
-        while (j < n) {
-            const char ch = text[j];
-            if (ch == '&' || ch == '<' || ch == '>' || ch == '"' || ch == '\'') {
-                break;
-            }
+        while (j < n && kSpecial[p[j]] == 0) {
             ++j;
         }
         out.append(text.data() + i, j - i);
         if (j == n) {
             break;
         }
-        switch (text[j]) {
-        case '&':
+        switch (kSpecial[p[j]]) {
+        case 1:
             out += "&amp;";
             break;
-        case '<':
+        case 2:
             out += "&lt;";
             break;
-        case '>':
+        case 3:
             out += "&gt;";
             break;
-        case '"':
+        case 4:
             out += "&quot;";
             break;
         default:
@@ -802,14 +896,16 @@ void InlineScanner::appendHtml(std::string& out, std::string_view text)
     scanHtml(out, text, 0);
 }
 
-void InlineScanner::appendSpans(std::vector<Span>& out, std::string_view text, std::uint32_t base)
+static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::uint32_t base, int depth)
 {
     if (text.empty()) {
         return;
     }
-    thread_local ScanData d;
+    ScanData& d = scanPool(depth);
     prepare(text, d);
-    for (const Atom& a : d.atoms) {
+    const std::vector<Atom> atoms = d.atoms;
+    const std::vector<Pair> pairs = d.pairs;
+    for (const Atom& a : atoms) {
         switch (a.kind) {
         case Atom::Kind::Escape:
             pushSpan(out, base, a.start, a.end, SpanKind::Escape);
@@ -821,19 +917,34 @@ void InlineScanner::appendSpans(std::vector<Span>& out, std::string_view text, s
             pushSpan(out, base, a.start, a.end, SpanKind::InlineCode);
             break;
         case Atom::Kind::Autolink:
+            pushSpan(out, base, a.start, a.end, SpanKind::Link);
+            break;
         case Atom::Kind::Link:
             pushSpan(out, base, a.start, a.end, SpanKind::Link);
+            if (a.innerEnd > a.innerStart) {
+                appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
+                              base + a.innerStart, depth + 1);
+            }
             break;
         case Atom::Kind::Image:
             pushSpan(out, base, a.start, a.end, SpanKind::Image);
+            if (a.innerEnd > a.innerStart) {
+                appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
+                              base + a.innerStart, depth + 1);
+            }
             break;
         case Atom::Kind::None:
             break;
         }
     }
-    for (const Pair& p : d.pairs) {
+    for (const Pair& p : pairs) {
         pushSpan(out, base, p.delimLo, p.delimHi, p.kind);
     }
+}
+
+void InlineScanner::appendSpans(std::vector<Span>& out, std::string_view text, std::uint32_t base)
+{
+    appendSpansAt(out, text, base, 0);
 }
 
 } // namespace cimplenote

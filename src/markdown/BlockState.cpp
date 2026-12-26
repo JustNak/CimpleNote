@@ -5,19 +5,20 @@ namespace {
 
 constexpr std::uint32_t kKindMask = 0xfu;
 constexpr int kKindShift = 0;
-constexpr std::uint32_t kFenceLenMask = 0x3fu;
+constexpr std::uint32_t kFenceLenMask = 0xffu;
 constexpr int kFenceLenShift = 4;
-constexpr std::uint32_t kFenceTildeBit = 1u << 10;
+constexpr std::uint32_t kFenceTildeBit = 1u << 12;
 constexpr std::uint32_t kIndentMask = 0x1fu;
-constexpr int kIndentShift = 11;
+constexpr int kIndentShift = 13;
 constexpr std::uint32_t kQuoteMask = 0xfu;
-constexpr int kQuoteShift = 16;
+constexpr int kQuoteShift = 18;
 constexpr std::uint32_t kListMask = 0xfu;
-constexpr int kListShift = 20;
-constexpr std::uint32_t kSetextBit = 1u << 24;
-constexpr std::uint32_t kBlankBit = 1u << 25;
-constexpr std::uint32_t kOrderedBit = 1u << 26;
-constexpr std::uint32_t kTableBit = 1u << 27;
+constexpr int kListShift = 22;
+constexpr std::uint32_t kSetextBit = 1u << 26;
+constexpr std::uint32_t kBlankBit = 1u << 27;
+constexpr std::uint32_t kOrderedBit = 1u << 28;
+constexpr std::uint32_t kTableBit = 1u << 29;
+constexpr std::uint32_t kTableCandBit = 1u << 30;
 constexpr std::uint32_t kPositiveMask = 0x7fffffffu;
 
 int clampU(int value, int lo, int hi) noexcept
@@ -45,24 +46,6 @@ void setField(std::uint32_t& bits, std::uint32_t mask, int shift, int value) noe
 bool isSpace(char ch) noexcept
 {
     return ch == ' ' || ch == '\t';
-}
-
-std::size_t skipSpaces(std::string_view line, std::size_t i, int& indent) noexcept
-{
-    const std::size_t n = line.size();
-    while (i < n) {
-        const char ch = line[i];
-        if (ch == ' ') {
-            ++indent;
-            ++i;
-        } else if (ch == '\t') {
-            indent += 4 - (indent % 4);
-            ++i;
-        } else {
-            break;
-        }
-    }
-    return i;
 }
 
 } // namespace
@@ -115,7 +98,7 @@ int BlockState::fenceIndent() const noexcept
 void BlockState::setFence(char ch, int length, int indent) noexcept
 {
     setKind(Kind::Fence);
-    setField(bits_, kFenceLenMask, kFenceLenShift, clampU(length, 0, 63));
+    setField(bits_, kFenceLenMask, kFenceLenShift, clampU(length, 0, 255));
     if (ch == '~') {
         bits_ |= kFenceTildeBit;
     } else {
@@ -217,11 +200,26 @@ void BlockState::setInTable(bool value) noexcept
     if (value) {
         bits_ |= kTableBit;
         setKind(Kind::Table);
+        bits_ &= ~kTableCandBit;
     } else {
         bits_ &= ~kTableBit;
         if (kind() == Kind::Table) {
             setKind(Kind::Document);
         }
+    }
+}
+
+bool BlockState::tableCandidate() const noexcept
+{
+    return (bits_ & kTableCandBit) != 0;
+}
+
+void BlockState::setTableCandidate(bool value) noexcept
+{
+    if (value) {
+        bits_ |= kTableCandBit;
+    } else {
+        bits_ &= ~kTableCandBit;
     }
 }
 
@@ -233,23 +231,6 @@ bool BlockState::operator==(const BlockState& other) const noexcept
 bool BlockState::operator!=(const BlockState& other) const noexcept
 {
     return bits_ != other.bits_;
-}
-
-int countIndent(std::string_view line, std::size_t& index) noexcept
-{
-    int indent = 0;
-    index = skipSpaces(line, index, indent);
-    return indent;
-}
-
-bool lineIsBlank(std::string_view line) noexcept
-{
-    for (char ch : line) {
-        if (!isSpace(ch)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 bool isThematicBreak(std::string_view line) noexcept
@@ -509,27 +490,6 @@ bool isTableDelimiterRow(std::string_view line) noexcept
         ++cells;
     }
     return cells >= 1 && (sawPipe || cells >= 2);
-}
-
-std::size_t consumeQuotes(std::string_view line, std::size_t index, int maxDepth, int& depth) noexcept
-{
-    depth = 0;
-    const std::size_t n = line.size();
-    while (depth < maxDepth && index < n) {
-        std::size_t i = index;
-        int indent = 0;
-        i = skipSpaces(line, i, indent);
-        if (indent > 3 || i >= n || line[i] != '>') {
-            break;
-        }
-        ++i;
-        if (i < n && line[i] == ' ') {
-            ++i;
-        }
-        index = i;
-        ++depth;
-    }
-    return index;
 }
 
 std::string_view trimAscii(std::string_view s) noexcept

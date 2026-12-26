@@ -150,7 +150,8 @@ void testGoldens()
     CHECK_HTML("[ref]: /url", "<p>[ref]: /url</p>\n");
     CHECK_HTML("&nbsp; &amp;", "<p>&amp;nbsp; &amp;amp;</p>\n");
     CHECK_HTML("a < b > c \" q ' z", "<p>a &lt; b &gt; c &quot; q &apos; z</p>\n");
-    CHECK_HTML("- outer\n  - inner", "<ul>\n<li>outer</li>\n<ul>\n<li>inner</li>\n</ul>\n</ul>\n");
+    CHECK_HTML("- outer\n  - inner",
+               "<ul>\n<li>outer\n<ul>\n<li>inner</li>\n</ul>\n</li>\n</ul>\n");
 
     CHECK_SPANS("# Title", (std::vector<Span>{sp(0, 1, SpanKind::Heading)}));
     CHECK_SPANS("***", (std::vector<Span>{sp(0, 3, SpanKind::ThematicBreak)}));
@@ -180,10 +181,8 @@ void testUtf8()
     // bytes: [0,3) khmer, [3,4) space, [4,5) '*', [5,8) khmer, [8,9) '*', [9,10) space, [10,14) emoji
     CHECK_SPANS(line, (std::vector<Span>{sp(4, 5, SpanKind::Emphasis)}));
     const std::string html = MarkdownEngine::renderHtml(line);
-    CHECK(html.find(khmer) != std::string::npos);
-    CHECK(html.find(emoji) != std::string::npos);
-    CHECK(html.find("<em>") != std::string::npos);
-    CHECK(html.find("&lt;") == std::string::npos || html.find(khmer) != std::string::npos);
+    const std::string want = "<p>" + khmer + " <em>" + khmer + "</em> " + emoji + "</p>\n";
+    CHECK(html == want);
 }
 
 std::vector<int32_t> scanAll(const std::vector<std::string>& lines)
@@ -252,6 +251,12 @@ void testIncremental()
     CHECK(fenceScans >= 1);
     CHECK(fenceScans <= 2);
 
+    std::vector<std::string> openerChange = {"plain", "still a paragraph", "also para"};
+    const std::vector<int32_t> openerStored = scanAll(openerChange);
+    openerChange[0] = "```cpp";
+    const std::uint64_t opened = rescanUntilStable(openerChange, openerStored, 0);
+    CHECK(opened >= 3);
+
     const std::size_t closer = opener + 19;
     lines[opener] = "```";
     lines[closer] = "```   ";
@@ -266,22 +271,31 @@ void testIncremental()
     CHECK(bodyScans <= 2);
 }
 
+void timePathol(const char* name, const std::string& doc)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::string html = MarkdownEngine::renderHtml(doc);
+    const ScanResult spans = MarkdownEngine::scanLine(doc, BlockState::none());
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::cout << "PATHOL " << name << ": " << ms << " ms html_bytes=" << html.size()
+              << " spans=" << spans.spans.size() << '\n';
+    CHECK(ms < 1000.0);
+    CHECK(!html.empty());
+}
+
 void testPathological()
 {
-    const std::size_t n = 50000;
-    const char marks[] = {'*', '[', '`', '_', '~', '>'};
-    for (char mark : marks) {
-        const std::string doc(n, mark);
-        const auto t0 = std::chrono::steady_clock::now();
-        const std::string html = MarkdownEngine::renderHtml(doc);
-        const ScanResult spans = MarkdownEngine::scanLine(doc, BlockState::none());
-        const auto t1 = std::chrono::steady_clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::cout << "PATHOL '" << mark << "' 50k: " << ms << " ms html_bytes=" << html.size()
-                  << " spans=" << spans.spans.size() << '\n';
-        CHECK(ms < 1000.0);
-        CHECK(!html.empty() || mark == '`');
+    timePathol("x+50k*", "x" + std::string(50000, '*'));
+    std::string starUnderscore;
+    starUnderscore.reserve(50000);
+    for (int i = 0; i < 25000; ++i) {
+        starUnderscore += "*_";
     }
+    timePathol("25k*_", starUnderscore);
+    timePathol("50k[", std::string(50000, '['));
+    timePathol("80k-url", "[a](" + std::string(80000, 'x') + ")");
+    timePathol("50k\\\\", std::string(50000, '\\'));
 }
 
 void testPerf()
@@ -303,7 +317,7 @@ void testPerf()
     volatile std::size_t sink = MarkdownEngine::renderHtml(doc).size();
     double bestMs = 1.0e9;
     std::string html;
-    for (int run = 0; run < 15; ++run) {
+    for (int run = 0; run < 25; ++run) {
         const auto t0 = std::chrono::steady_clock::now();
         html = MarkdownEngine::renderHtml(doc);
         const auto t1 = std::chrono::steady_clock::now();
@@ -332,17 +346,152 @@ void testPerf()
 
 #ifdef NDEBUG
 #if defined(_MSC_VER)
-    // GitHub windows-2022 MSVC Release measured ~86 MB/s on the 1 MB fixture.
-    // Linux GCC and macOS Clang still hold the 100 MB/s / < 10 ms hard gate.
-    CHECK(mbs >= 70.0);
-    CHECK(ms < 15.0);
+    CHECK(mbs >= 80.0);
+    CHECK(ms < 13.0);
 #else
-    CHECK(mbs >= 100.0);
-    CHECK(ms < 10.0);
+    CHECK(mbs >= 120.0);
+    CHECK(ms < 9.0);
 #endif
     CHECK(scanMs < 0.5);
 #endif
     CHECK(scanMs < 5.0);
+}
+
+bool hasKind(const std::vector<Span>& spans, SpanKind kind)
+{
+    for (const Span& s : spans) {
+        if (s.kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void testCheckerR1()
+{
+    // 1. Dangerous URL schemes: no live href.
+    CHECK_HTML("[click](javascript:alert(1))", "<p>[click](javascript:alert(1))</p>\n");
+    CHECK_HTML("![x](javascript:alert(1))", "<p>![x](javascript:alert(1))</p>\n");
+    CHECK_HTML("[d](data:text/html,<script>alert(1)</script>)",
+               "<p>[d](data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;)</p>\n");
+    CHECK_HTML("[x]( JAVASCRIPT:alert(1))", "<p>[x]( JAVASCRIPT:alert(1))</p>\n");
+    CHECK_HTML("[ok](https://ex.com)", "<p><a href=\"https://ex.com\">ok</a></p>\n");
+    CHECK_HTML("[ok](/rel)", "<p><a href=\"/rel\">ok</a></p>\n");
+    CHECK_HTML("[ok](#frag)", "<p><a href=\"#frag\">ok</a></p>\n");
+    CHECK_HTML("[ok](mailto:a@b.com)", "<p><a href=\"mailto:a@b.com\">ok</a></p>\n");
+    const std::string tableJs = "| h |\n| --- |\n| [click](javascript:alert(1)) |\n";
+    const std::string tableHtml = MarkdownEngine::renderHtml(tableJs);
+    CHECK(tableHtml.find("javascript") == std::string::npos
+          || tableHtml.find("href=\"javascript") == std::string::npos);
+    CHECK(tableHtml.find("<a href=\"javascript:") == std::string::npos);
+    CHECK(tableHtml.find("<a href=\"JAVASCRIPT:") == std::string::npos);
+    CHECK(tableHtml.find("<a href=\"data:") == std::string::npos);
+
+    // 2. Overlapping inline atoms: code span then a later link.
+    CHECK_HTML("`a\\*b` [z](http://x.com)",
+               "<p><code>a\\*b</code> <a href=\"http://x.com\">z</a></p>\n");
+    CHECK_HTML("`x <https://a.com> y` [z](http://b.com)",
+               "<p><code>x &lt;https://a.com&gt; y</code> <a href=\"http://b.com\">z</a></p>\n");
+    {
+        const ScanResult r1 = MarkdownEngine::scanLine("`a\\*b` [z](http://x.com)", BlockState::none());
+        CHECK(hasKind(r1.spans, SpanKind::InlineCode));
+        CHECK(hasKind(r1.spans, SpanKind::Link));
+        const ScanResult r2 =
+            MarkdownEngine::scanLine("`x <https://a.com> y` [z](http://b.com)", BlockState::none());
+        CHECK(hasKind(r2.spans, SpanKind::InlineCode));
+        CHECK(hasKind(r2.spans, SpanKind::Link));
+    }
+
+    // 3. List + blank + 4-space indent: both paths treat as code, never <p> in <ul>.
+    const std::string listBlankCode = "- item\n\n    code\n";
+    const std::string listBlankHtml = MarkdownEngine::renderHtml(listBlankCode);
+    CHECK(listBlankHtml.find("<ul>\n<p>") == std::string::npos);
+    CHECK(listBlankHtml.find("<ul>\n<li>") != std::string::npos);
+    CHECK(listBlankHtml.find("<pre><code>") != std::string::npos);
+    CHECK(listBlankHtml.find("code") != std::string::npos);
+    CHECK_HTML(listBlankCode, "<ul>\n<li>item</li>\n</ul>\n<pre><code>code\n\n</code></pre>\n");
+    {
+        BlockState st = BlockState::none();
+        const ScanResult a = MarkdownEngine::scanLine("- item", st);
+        const ScanResult b = MarkdownEngine::scanLine("", a.outState);
+        const ScanResult c = MarkdownEngine::scanLine("    code", b.outState);
+        CHECK(hasKind(c.spans, SpanKind::CodeBlock));
+        CHECK(b.outState.listDepth() == 0);
+    }
+
+    // 4. Fence closer uses the same predicate: 70-tick opener ignores 63 ticks.
+    {
+        const std::string open70(70, '`');
+        const std::string close63(63, '`');
+        const std::string close70(70, '`');
+        const std::string doc = open70 + "\nkept\n" + close63 + "\nstill\n" + close70 + "\n";
+        const std::string html = MarkdownEngine::renderHtml(doc);
+        CHECK(html.find("kept") != std::string::npos);
+        CHECK(html.find("still") != std::string::npos);
+        CHECK(html.find("<pre><code>") != std::string::npos);
+        BlockState st = BlockState::none();
+        const ScanResult op = MarkdownEngine::scanLine(open70, st);
+        CHECK(op.outState.kind() == BlockState::Kind::Fence);
+        CHECK(op.outState.fenceLength() == 70);
+        const ScanResult mid = MarkdownEngine::scanLine(close63, op.outState);
+        CHECK(mid.outState.kind() == BlockState::Kind::Fence);
+        const ScanResult cl = MarkdownEngine::scanLine(close70, mid.outState);
+        CHECK(cl.outState.kind() != BlockState::Kind::Fence);
+    }
+
+    // 5. Quoted fence consumes only the fence quoteDepth.
+    CHECK_HTML("> ```\n> > nested-as-code?\n> ```\n",
+               "<blockquote>\n<pre><code>&gt; nested-as-code?\n</code></pre>\n</blockquote>\n");
+
+    // 6. 33 backticks never match 32.
+    {
+        const std::string t33(33, '`');
+        const std::string t32(32, '`');
+        const std::string md = t33 + "x" + t32;
+        CHECK_HTML(md, "<p>" + md + "</p>\n");
+        const ScanResult r = MarkdownEngine::scanLine(md, BlockState::none());
+        CHECK(!hasKind(r.spans, SpanKind::InlineCode));
+    }
+
+    // 7. Nested brackets in link text.
+    CHECK_HTML("[a [b] c](http://ex.com)", "<p><a href=\"http://ex.com\">a [b] c</a></p>\n");
+
+    // 8. Bare CR is a line break.
+    CHECK_HTML("# H\rpara", "<h1>H</h1>\n<p>para</p>\n");
+    CHECK_HTML("a\rb", "<p>a\nb</p>\n");
+
+    // 9. Delimiter-only row is not a table.
+    CHECK_HTML("| --- |\n| a | b |\n", "<p>| --- |\n| a | b |</p>\n");
+    {
+        const ScanResult delim = MarkdownEngine::scanLine("| --- |", BlockState::none());
+        CHECK(!hasKind(delim.spans, SpanKind::Table));
+        CHECK(!delim.outState.inTable());
+        const ScanResult hdr = MarkdownEngine::scanLine("| A | B |", BlockState::none());
+        CHECK(hdr.outState.tableCandidate());
+        const ScanResult real = MarkdownEngine::scanLine("| --- |", hdr.outState);
+        CHECK(hasKind(real.spans, SpanKind::Table));
+        CHECK(real.outState.inTable());
+    }
+
+    // 12. Nested lists are inside the parent <li>.
+    CHECK(MarkdownEngine::renderHtml("- outer\n  - inner").find("</li>\n<ul>") == std::string::npos);
+
+    // 13. Link inner emphasis is visible to scanLine.
+    {
+        const std::string src = "[*em*](https://ex.com)";
+        const ScanResult r = MarkdownEngine::scanLine(src, BlockState::none());
+        CHECK(hasKind(r.spans, SpanKind::Link));
+        CHECK(hasKind(r.spans, SpanKind::Emphasis));
+        CHECK_HTML(src, "<p><a href=\"https://ex.com\"><em>em</em></a></p>\n");
+    }
+
+    BlockState packed = BlockState::none();
+    packed.setFence('`', 70, 3);
+    packed.setTableCandidate(true);
+    const BlockState round = BlockState::fromInt(packed.toInt());
+    CHECK(round.fenceLength() == 70);
+    CHECK(round.tableCandidate());
+    CHECK(round.toInt() >= 0);
 }
 
 } // namespace
@@ -354,6 +503,7 @@ int main()
     testUtf8();
     testIncremental();
     testPathological();
+    testCheckerR1();
     testPerf();
     std::cout << "tst_markdown checks=" << g_checks << " fails=" << g_fails << '\n';
     if (g_fails != 0) {

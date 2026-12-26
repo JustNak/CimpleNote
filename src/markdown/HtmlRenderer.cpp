@@ -3,6 +3,7 @@
 #include "InlineScanner.h"
 
 #include <cstddef>
+#include <cstring>
 #include <vector>
 
 namespace cimplenote {
@@ -18,26 +19,37 @@ void splitLines(std::string_view doc, std::vector<Line>& lines)
     if (doc.empty()) {
         return;
     }
-    lines.reserve((doc.size() >> 5) + 8);
-    std::size_t i = 0;
+    lines.reserve((doc.size() / 20) + 8);
+    const char* const base = doc.data();
     const std::size_t n = doc.size();
-    while (i <= n) {
+    std::size_t i = 0;
+    while (i < n) {
         const std::size_t start = i;
-        while (i < n && doc[i] != '\n') {
-            ++i;
-        }
-        std::string_view text = doc.substr(start, i - start);
-        if (!text.empty() && text.back() == '\r') {
-            text.remove_suffix(1);
+        const char* hitN = static_cast<const char*>(std::memchr(base + i, '\n', n - i));
+        const std::size_t toNl = hitN != nullptr ? static_cast<std::size_t>(hitN - (base + i)) : n - i;
+        const char* hitR = static_cast<const char*>(std::memchr(base + i, '\r', toNl));
+        if (hitR != nullptr) {
+            i = static_cast<std::size_t>(hitR - base);
+        } else if (hitN != nullptr) {
+            i = static_cast<std::size_t>(hitN - base);
+        } else {
+            i = n;
         }
         Line ln;
-        ln.text = text;
+        ln.text = std::string_view(base + start, i - start);
         lines.push_back(ln);
         if (i >= n) {
             break;
         }
-        ++i;
-        if (i == n && doc[n - 1] == '\n') {
+        if (base[i] == '\r') {
+            ++i;
+            if (i < n && base[i] == '\n') {
+                ++i;
+            }
+        } else {
+            ++i;
+        }
+        if (i == n) {
             Line blank;
             blank.text = std::string_view{};
             lines.push_back(blank);
@@ -55,6 +67,7 @@ struct Frame {
     char fenceCh = '`';
     int fenceLen = 0;
     int fenceIndent = 0;
+    int quoteDepth = 0;
     bool para = false;
 };
 
@@ -307,8 +320,11 @@ std::string HtmlRenderer::render(std::string_view doc)
     st.reserve(16);
     bool tableOpen = false;
     bool tableHead = false;
-    std::vector<std::string_view> cells;
-    cells.reserve(8);
+    thread_local std::vector<std::string_view> cells;
+    cells.clear();
+    if (cells.capacity() < 8) {
+        cells.reserve(8);
+    }
 
     auto finishTable = [&]() {
         if (tableOpen) {
@@ -331,10 +347,10 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (!st.empty() && st.back().k == CK::Fence) {
             const Frame f = st.back();
             int qdepth = 0;
-            std::size_t idx = consumeQuotes(line, 0, 15, qdepth);
+            std::size_t idx = consumeQuotes(line, 0, f.quoteDepth, qdepth);
             std::string_view rest = line.substr(idx);
             const FenceMatch close = matchFence(rest);
-            if (close.ok && close.ch == f.fenceCh && close.length >= f.fenceLen && close.info.empty()) {
+            if (isFenceCloser(close, f.fenceCh, f.fenceLen)) {
                 closeFence(out, st);
                 continue;
             }
@@ -372,6 +388,13 @@ std::string HtmlRenderer::render(std::string_view doc)
             closeFence(out, st);
         }
 
+        if (line.empty()) {
+            closePara(out, st);
+            closeListsTo(out, st, 0);
+            finishTable();
+            continue;
+        }
+
         int qdepth = 0;
         std::size_t idx = consumeQuotes(line, 0, 15, qdepth);
         std::string_view rest = line.substr(idx);
@@ -383,6 +406,7 @@ std::string HtmlRenderer::render(std::string_view doc)
             if (!st.empty() && st.back().k == CK::Indent) {
                 out += '\n';
             }
+            closeListsTo(out, st, 0);
             finishTable();
             continue;
         }
@@ -438,6 +462,7 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (fence.ok && !fence.info.empty()) {
             closePara(out, st);
             finishTable();
+            closeListsTo(out, st, 0);
             out += "<pre><code";
             const std::string_view lang = firstWord(fence.info);
             if (!lang.empty()) {
@@ -449,8 +474,9 @@ std::string HtmlRenderer::render(std::string_view doc)
             Frame f;
             f.k = CK::Fence;
             f.fenceCh = fence.ch;
-            f.fenceLen = fence.length;
+            f.fenceLen = fence.length > 255 ? 255 : fence.length;
             f.fenceIndent = fence.indent;
+            f.quoteDepth = qdepth;
             st.push_back(f);
             continue;
         }
@@ -458,12 +484,14 @@ std::string HtmlRenderer::render(std::string_view doc)
             // Opener with no info, or a closer that leaked. Treat as opener.
             closePara(out, st);
             finishTable();
+            closeListsTo(out, st, 0);
             out += "<pre><code>";
             Frame f;
             f.k = CK::Fence;
             f.fenceCh = fence.ch;
-            f.fenceLen = fence.length;
+            f.fenceLen = fence.length > 255 ? 255 : fence.length;
             f.fenceIndent = fence.indent;
+            f.quoteDepth = qdepth;
             st.push_back(f);
             continue;
         }
@@ -474,6 +502,7 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (atx > 0) {
             closePara(out, st);
             finishTable();
+            closeListsTo(out, st, 0);
             out += "<h";
             out += static_cast<char>('0' + atx);
             out += '>';
@@ -552,6 +581,9 @@ std::string HtmlRenderer::render(std::string_view doc)
             }
             if (listDepth(st) < newDepth) {
                 closePara(out, st);
+                if (!st.empty() && st.back().k == CK::Item) {
+                    out += '\n';
+                }
                 out += list.ordered ? "<ol>\n" : "<ul>\n";
                 Frame lf;
                 lf.k = list.ordered ? CK::Ol : CK::Ul;
@@ -580,8 +612,6 @@ std::string HtmlRenderer::render(std::string_view doc)
             if (!itemBody.empty()) {
                 InlineScanner::appendHtml(out, itemBody);
             }
-            out += "</li>\n";
-            st.pop_back(); // item already closed; keep list open
             continue;
         }
 

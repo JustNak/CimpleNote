@@ -76,6 +76,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
     ScanResult r;
     r.outState = inState;
     r.outState.setLastBlank(false);
+    r.outState.setTableCandidate(false);
     r.spans.reserve(8);
 
     if (inState.kind() == BlockState::Kind::Fence) {
@@ -84,8 +85,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         markQuotes(line, inState.quoteDepth(), r.spans, qdepth, index);
         const std::string_view rest = line.substr(index);
         const FenceMatch close = matchFence(rest);
-        if (close.ok && close.ch == inState.fenceChar() && close.length >= inState.fenceLength()
-            && close.info.empty()) {
+        if (isFenceCloser(close, inState.fenceChar(), inState.fenceLength())) {
             addSpan(r.spans, u32(index + close.fenceAt), u32(index + close.fenceEnd), SpanKind::CodeBlock);
             r.outState.clearFence();
             r.outState.setKind(BlockState::Kind::Document);
@@ -122,6 +122,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setInTable(false);
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setListDepth(0);
+        r.outState.setTableCandidate(false);
         return r;
     }
 
@@ -187,11 +188,18 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
     }
 
     if (isTableDelimiterRow(rest)) {
-        addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
-        r.outState.setInTable(true);
-        r.outState.setKind(BlockState::Kind::Table);
-        r.outState.setSetextCandidate(false);
-        r.outState.setListDepth(0);
+        if (inState.tableCandidate()) {
+            addSpan(r.spans, u32(index), u32(line.size()), SpanKind::Table);
+            r.outState.setInTable(true);
+            r.outState.setKind(BlockState::Kind::Table);
+            r.outState.setSetextCandidate(false);
+            r.outState.setListDepth(0);
+            return r;
+        }
+        InlineScanner::appendSpans(r.spans, rest, u32(index));
+        r.outState.setKind(BlockState::Kind::Paragraph);
+        r.outState.setSetextCandidate(true);
+        r.outState.setInTable(false);
         return r;
     }
 
@@ -200,6 +208,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         InlineScanner::appendSpans(r.spans, rest, u32(index));
         r.outState.setKind(BlockState::Kind::Paragraph);
         r.outState.setSetextCandidate(true);
+        r.outState.setTableCandidate(true);
         return r;
     }
 
