@@ -112,8 +112,8 @@ def core_tokens(source, binary, extra=None, drop=None):
     return tokens
 
 
-def markdown_tokens(source, binary):
-    return checker.module_compile_argv(
+def markdown_tokens(source, binary, extra=None):
+    tokens = checker.module_compile_argv(
         MD_TU,
         source,
         binary,
@@ -122,6 +122,9 @@ def markdown_tokens(source, binary):
         includes=[("source", "src/markdown")],
         isystem=(),
     )
+    if extra:
+        tokens = list(tokens) + list(extra)
+    return tokens
 
 
 def command_entry(workspace, tu, tokens):
@@ -1039,6 +1042,77 @@ def main():
                 *["FAIL " + CORE_TU + " cc1 missing sanitizer " + name for name in CC1_NAMES],
             ],
         )
+        core_fixture(
+            "module-relative-include-escape",
+            core_tokens(workspace, binary, extra=["-I../repo2/include"]),
+            ["FAIL " + CORE_TU + " contains token -I../repo2/include"],
+        )
+
+        md_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-md-only-pins"),
+            {"markdown.txt": MD_TU + "\n"},
+        )
+        md_isystem_db = write_db(
+            directory,
+            "module-markdown-isystem",
+            [
+                command_entry(
+                    workspace,
+                    MD_TU,
+                    markdown_tokens(
+                        workspace, binary, extra=["-isystem", "/tmp/repo2/include"]
+                    ),
+                )
+            ],
+        )
+        fixtures.append((
+            "module-markdown-isystem",
+            md_isystem_db,
+            _gate_rows(
+                MD_TU,
+                ["FAIL " + MD_TU + " contains token /tmp/repo2/include"],
+            ),
+            True,
+            md_pin_dir,
+        ))
+
+        wrong_qt_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-wrong-qt-prefix-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+            },
+        )
+        wrong_qt_entries = database(
+            workspace, binary, good_tokens(TU, workspace, binary)
+        )
+        wrong_qt_entries.append(
+            command_entry(
+                workspace,
+                CORE_TU,
+                core_tokens(
+                    workspace,
+                    binary,
+                    extra=["-isystem", "/tmp/repo2/include/QtCore"],
+                ),
+            )
+        )
+        wrong_qt_db = write_db(directory, "module-wrong-qt-prefix", wrong_qt_entries)
+        fixtures.append((
+            "module-wrong-qt-prefix",
+            wrong_qt_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(
+                    CORE_TU,
+                    ["FAIL " + CORE_TU + " contains token /tmp/repo2/include/QtCore"],
+                ),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+            ],
+            True,
+            wrong_qt_dir,
+        ))
 
         killed = 0
         mutants = []

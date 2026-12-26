@@ -190,6 +190,16 @@ ISYSTEM_SUFFIXES = (
     "mkspecs/linux-g++",
 )
 
+# Bare …/include is not enough to prove a Qt prefix when the compile DB
+# has no TU_SPEC entry to pin one.
+ISYSTEM_QT_SPECIFIC_SUFFIXES = (
+    "include/QtCore",
+    "include/QtGui",
+    "include/QtWidgets",
+    "include/QtTest",
+    "mkspecs/linux-g++",
+)
+
 ALLOWED_DEFINES = (
     "QT_CORE_LIB",
     "QT_GUI_LIB",
@@ -691,27 +701,21 @@ def format_diff(actual, expected, prefix):
 
 def _is_under(path, root):
     try:
-        path_abs = os.path.abspath(os.path.normpath(path))
-        root_abs = os.path.abspath(os.path.normpath(root))
+        path_abs = os.path.realpath(path)
+        root_abs = os.path.realpath(root)
         return os.path.commonpath([path_abs, root_abs]) == root_abs
     except (ValueError, OSError):
         return False
 
 
-def _include_inside(path, source, binary):
-    if path == "":
+def _include_inside(path, source, binary, directory):
+    if path == "" or directory == "":
         return False
-    path = os.path.normpath(path)
     if os.path.isabs(path):
-        resolved = [os.path.abspath(path)]
+        resolved = os.path.realpath(path)
     else:
-        resolved = [
-            os.path.abspath(os.path.join(source, path)),
-            os.path.abspath(os.path.join(binary, path)),
-        ]
-    return any(
-        _is_under(item, source) or _is_under(item, binary) for item in resolved
-    )
+        resolved = os.path.realpath(os.path.join(directory, path))
+    return _is_under(resolved, source) or _is_under(resolved, binary)
 
 
 def _path_under_root(path, root):
@@ -739,6 +743,14 @@ def _split_qt_isystem(path):
     return None, None
 
 
+def _isystem_matches_db_prefix(path, db_qt_prefix):
+    path = os.path.normpath(path)
+    for suffix in ISYSTEM_SUFFIXES:
+        if path == os.path.normpath(os.path.join(db_qt_prefix, suffix)):
+            return True
+    return False
+
+
 def _define_allowed(token, source, binary):
     if not token.startswith("-D"):
         return False
@@ -760,12 +772,15 @@ def _define_allowed(token, source, binary):
     return False
 
 
-def generic_bookkeeping_failures(book, relative, source, binary):
+def generic_bookkeeping_failures(
+    book, relative, source, binary, directory, db_qt_prefix
+):
     """Fail-closed compile-cmake tokens for TUs that are not in TU_SPEC."""
     lines = []
     prefix = "FAIL " + relative + " "
     std_count = 0
-    qt_prefix = None
+    pending_isystem = []
+    markdown_no_qt = relative.startswith("src/markdown/")
     index = 0
     while index < len(book):
         token = book[index]
@@ -789,25 +804,39 @@ def generic_bookkeeping_failures(book, relative, source, binary):
             and not token.startswith("-include")
             and not token.startswith("-imacros")
         ):
-            if not _include_inside(token[2:], source, binary):
+            if not _include_inside(token[2:], source, binary, directory):
                 lines.append(prefix + "contains token " + token)
             index += 1
             continue
         if token == "-isystem" and index + 1 < len(book):
             path = book[index + 1]
-            found_prefix, _suffix = _split_qt_isystem(path)
-            bad = found_prefix is None or (
-                qt_prefix is not None and found_prefix != qt_prefix
-            )
-            if found_prefix is not None and qt_prefix is None:
-                qt_prefix = found_prefix
-            if bad:
-                lines.append(prefix + "contains token " + token)
+            if markdown_no_qt:
                 lines.append(prefix + "contains token " + path)
+            elif db_qt_prefix is not None:
+                if not _isystem_matches_db_prefix(path, db_qt_prefix):
+                    lines.append(prefix + "contains token " + path)
+            else:
+                pending_isystem.append(path)
             index += 2
             continue
         lines.append(prefix + "contains token " + token)
         index += 1
+    if db_qt_prefix is None and pending_isystem:
+        parsed = []
+        prefixes = set()
+        suffixes = set()
+        for path in pending_isystem:
+            found_prefix, suffix = _split_qt_isystem(path)
+            if found_prefix is None:
+                lines.append(prefix + "contains token " + path)
+                continue
+            parsed.append((found_prefix, suffix, path))
+            prefixes.add(found_prefix)
+            suffixes.add(suffix)
+        specific = {os.path.normpath(item) for item in ISYSTEM_QT_SPECIFIC_SUFFIXES}
+        if parsed and (len(prefixes) != 1 or not (suffixes & specific)):
+            for _found, _suffix, path in parsed:
+                lines.append(prefix + "contains token " + path)
     if std_count == 0:
         lines.append(prefix + "missing " + STD)
     return lines
@@ -833,7 +862,9 @@ def qt_prefix_from_book(tokens):
     return found
 
 
-def driver_failures(argv, relative, absolute, source, binary):
+def driver_failures(
+    argv, relative, absolute, source, binary, directory="", db_qt_prefix=None
+):
     lines = []
     pair = check_on("pair")
     book, rest, notes = classify(argv, relative, absolute, pair)
@@ -847,7 +878,11 @@ def driver_failures(argv, relative, absolute, source, binary):
             expected = normalize_book(bookkeeping_tokens(relative, source, binary, qt))
             lines.extend(format_diff(book, expected, "FAIL " + relative + " "))
         else:
-            lines.extend(generic_bookkeeping_failures(book, relative, source, binary))
+            lines.extend(
+                generic_bookkeeping_failures(
+                    book, relative, source, binary, directory, db_qt_prefix
+                )
+            )
     if check_on("compile-effective"):
         lines.extend(format_diff(rest, EFFECTIVE_COMPILE, "FAIL " + relative + " "))
     return lines
@@ -996,7 +1031,32 @@ def _no_arguments(arguments, command):
     return False
 
 
-def entry_gates(entry, relative, absolute, source, binary):
+def derive_db_qt_prefix(commands, workspace):
+    """Qt prefix shared by TU_SPEC entries in the compile database, or None."""
+    found = None
+    for entry in commands:
+        if not isinstance(entry, dict):
+            continue
+        relative, absolute = relative_path(entry, workspace)
+        if relative is None or relative not in TU_SPEC:
+            continue
+        arguments, command, _errors = parse_side(entry)
+        argv = arguments if arguments is not None else command
+        if not argv:
+            continue
+        book, _rest, _notes = classify(argv, relative, absolute, True)
+        book = normalize_book(book)
+        prefix = qt_prefix_from_book(book)
+        if prefix is None:
+            continue
+        if found is None:
+            found = prefix
+        elif found != prefix:
+            return None
+    return found
+
+
+def entry_gates(entry, relative, absolute, source, binary, db_qt_prefix=None):
     """Return (allowlist lines, cc1 lines). Empty means that gate passed."""
     allow = []
     cc1 = []
@@ -1034,7 +1094,9 @@ def entry_gates(entry, relative, absolute, source, binary):
     if not isinstance(directory, str) or directory == "":
         directory = os.getcwd()
     for tokens in lists:
-        for line in driver_failures(tokens, relative, absolute, source, binary):
+        for line in driver_failures(
+            tokens, relative, absolute, source, binary, directory, db_qt_prefix
+        ):
             if line not in allow:
                 allow.append(line)
         cc1_notes, cc1_tokens = run_cc1(tokens, directory)
@@ -1184,6 +1246,7 @@ def check(db_path, workspace, expected_dir=None):
         print("FAIL empty compile database", flush=True)
         return 1
 
+    db_qt_prefix = derive_db_qt_prefix(commands, workspace)
     by_file = {path: [] for path in expected}
     matched = 0
     unexpected = []
@@ -1221,7 +1284,9 @@ def check(db_path, workspace, expected_dir=None):
         allow_lines = []
         cc1_lines = []
         for entry in entries:
-            allow_part, cc1_part = entry_gates(entry, path, absolute, workspace, binary)
+            allow_part, cc1_part = entry_gates(
+                entry, path, absolute, workspace, binary, db_qt_prefix
+            )
             for line in allow_part:
                 if line not in allow_lines:
                     allow_lines.append(line)
