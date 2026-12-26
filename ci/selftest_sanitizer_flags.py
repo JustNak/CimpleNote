@@ -455,7 +455,7 @@ def build_cases(workspace, binary):
     return cases
 
 
-def _write_link_tree(binary, qt, extra=None):
+def _write_link_tree(binary, qt, extra=None, module_archives=()):
     for name, relative in checker.LINK_FILES:
         path = os.path.join(binary, relative)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -471,7 +471,8 @@ def _write_link_tree(binary, qt, extra=None):
                 "/usr/bin/llvm-ranlib-18 libcimplenote_window.a",
             ]
         else:
-            body = checker.link_body(name, qt)
+            archives = module_archives if name == "CimpleNote" else ()
+            body = checker.link_body(name, qt, module_archives=archives)
             if extra and name == "CimpleNote":
                 body = [body[0], body[1], extra, *body[2:]]
             lines = [shlex.join(["/usr/bin/clang++-18", *body])]
@@ -926,6 +927,84 @@ def main():
                 *_gate_rows("tests/tst_smoke.cpp", []),
                 "PASS link cimplenote_window allowlist",
                 "FAIL link CimpleNote contains token -Wl,--as-needed",
+                "PASS link tst_smoke allowlist",
+            ],
+            True,
+        ))
+
+        core_archive = "../core/libcimplenote_core.a"
+        link_core_pass_dir = os.path.join(directory, "link-core-pass")
+        os.makedirs(link_core_pass_dir, exist_ok=True)
+        with open(
+            os.path.join(link_core_pass_dir, "CMakeCache.txt"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("# synthetic cmake cache for the module link pin\n")
+        core_pass_pins, _ = write_expected_dir(
+            os.path.join(directory, "link-core-pass-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+            },
+        )
+        core_pass_entries = database(
+            workspace, link_core_pass_dir, good_tokens(TU, workspace, link_core_pass_dir)
+        )
+        core_pass_entries.append(
+            command_entry(
+                workspace,
+                CORE_TU,
+                core_tokens(workspace, link_core_pass_dir),
+            )
+        )
+        core_pass_db = write_db(
+            link_core_pass_dir, "compile_commands", core_pass_entries
+        )
+        _write_link_tree(
+            link_core_pass_dir, QT, module_archives=(core_archive,)
+        )
+        fixtures.append((
+            "link-core-module-pass",
+            core_pass_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(CORE_TU, []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+                "PASS link cimplenote_window allowlist",
+                "PASS link CimpleNote allowlist",
+                "PASS link tst_smoke allowlist",
+            ],
+            False,
+            core_pass_pins,
+        ))
+
+        link_core_fail_dir = os.path.join(directory, "link-core-fail")
+        os.makedirs(link_core_fail_dir, exist_ok=True)
+        with open(
+            os.path.join(link_core_fail_dir, "CMakeCache.txt"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("# synthetic cmake cache for the unexpected archive\n")
+        core_fail_db = write_db(
+            link_core_fail_dir,
+            "compile_commands",
+            database(
+                workspace,
+                link_core_fail_dir,
+                good_tokens(TU, workspace, link_core_fail_dir),
+            ),
+        )
+        _write_link_tree(
+            link_core_fail_dir, QT, module_archives=(core_archive,)
+        )
+        fixtures.append((
+            "link-core-module-unexpected",
+            core_fail_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+                "PASS link cimplenote_window allowlist",
+                "FAIL link CimpleNote contains token " + core_archive,
                 "PASS link tst_smoke allowlist",
             ],
             True,

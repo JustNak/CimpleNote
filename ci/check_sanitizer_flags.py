@@ -275,7 +275,22 @@ def _qlib(qt):
     return qt + "/lib"
 
 
-def link_body(name, qt):
+# Well-known modules auto-linked onto CimpleNote, in cmake/Modules.cmake order.
+# Archives appear in CimpleNote's link.txt immediately after libcimplenote_window.a.
+MODULE_NAMES = ("core", "storage", "markdown", "search")
+
+
+def cimplenote_module_archives(expected):
+    """``../<mod>/libcimplenote_<mod>.a`` for expected TUs under src/<mod>/."""
+    archives = []
+    for mod in MODULE_NAMES:
+        prefix = "src/" + mod + "/"
+        if any(path.startswith(prefix) for path in expected):
+            archives.append("../" + mod + "/libcimplenote_" + mod + ".a")
+    return tuple(archives)
+
+
+def link_body(name, qt, module_archives=()):
     """Pinned tokens after the compiler path is removed."""
     qlib = _qlib(qt)
     if name == "CimpleNote":
@@ -285,6 +300,7 @@ def link_body(name, qt):
         ]
         libs = [
             "libcimplenote_window.a",
+            *module_archives,
             qlib + "/libQt6Widgets.so.6.12.1",
             qlib + "/libQt6Gui.so.6.12.1",
             "/usr/lib/x86_64-linux-gnu/libGLX.so",
@@ -1165,7 +1181,7 @@ def archive_failures(commands):
     return lines
 
 
-def executable_link_failures(name, command):
+def executable_link_failures(name, command, module_archives=()):
     prefix = "FAIL link " + name + " "
     if command is None:
         return [prefix + "missing link command"]
@@ -1179,10 +1195,12 @@ def executable_link_failures(name, command):
         qt = "__qt_prefix_missing__"
     if not check_on("link"):
         return []
-    return format_diff(body, link_body(name, qt), prefix)
+    return format_diff(
+        body, link_body(name, qt, module_archives=module_archives), prefix
+    )
 
 
-def link_report(binary):
+def link_report(binary, expected=None):
     """Return (name, failure lines) for each pinned link.txt.
 
     An empty failure list means that link matched. The link check is skipped
@@ -1190,6 +1208,7 @@ def link_report(binary):
     """
     if not check_on("link"):
         return []
+    module_archives = cimplenote_module_archives(expected or ())
     rows = []
     for name, relative in LINK_FILES:
         path = os.path.join(binary, relative)
@@ -1205,7 +1224,8 @@ def link_report(binary):
         if len(commands) != 1:
             rows.append((name, [prefix + "missing link command"]))
             continue
-        rows.append((name, executable_link_failures(name, commands[0])))
+        archives = module_archives if name == "CimpleNote" else ()
+        rows.append((name, executable_link_failures(name, commands[0], archives)))
     return rows
 
 
@@ -1315,7 +1335,7 @@ def check(db_path, workspace, expected_dir=None):
             print("PASS " + path + " cc1", flush=True)
 
     if os.path.isfile(os.path.join(binary, "CMakeCache.txt")):
-        for name, link_lines in link_report(binary):
+        for name, link_lines in link_report(binary, expected):
             if link_lines:
                 for line in link_lines:
                     print(line, flush=True)
