@@ -1,0 +1,3 @@
+src/app/MainWindow.cpp
+src/app/main.cpp
+tests/tst_smoke.cpp

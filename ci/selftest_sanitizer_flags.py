@@ -36,6 +36,8 @@ import check_sanitizer_flags as checker  # noqa: E402
 
 TU = "src/app/main.cpp"
 OTHERS = ("src/app/MainWindow.cpp", "tests/tst_smoke.cpp")
+CORE_TU = "src/core/Doc.cpp"
+MD_TU = "src/markdown/Parser.cpp"
 
 # cc1 tokens observed from clang++-18 -### for the planted driver flags.
 CC1_WITH_VPTR = (
@@ -88,6 +90,41 @@ QT = "/opt/qt/6.12.1/gcc_64"
 
 def good_tokens(tu, source, binary):
     return checker.compile_argv(tu, source, binary, QT)
+
+
+def core_tokens(source, binary, extra=None, drop=None):
+    tokens = checker.module_compile_argv(
+        CORE_TU,
+        source,
+        binary,
+        QT,
+        defines=["QT_CORE_LIB"],
+        includes=[
+            ("source", "src/core"),
+            ("binary", "src/core/cimplenote_core_autogen/include"),
+        ],
+        isystem=["include/QtCore", "include", "mkspecs/linux-g++"],
+    )
+    if drop is not None:
+        tokens = [token for token in tokens if token != drop]
+    if extra:
+        tokens = list(tokens) + list(extra)
+    return tokens
+
+
+def markdown_tokens(source, binary, extra=None):
+    tokens = checker.module_compile_argv(
+        MD_TU,
+        source,
+        binary,
+        "",
+        defines=(),
+        includes=[("source", "src/markdown")],
+        isystem=(),
+    )
+    if extra:
+        tokens = list(tokens) + list(extra)
+    return tokens
 
 
 def command_entry(workspace, tu, tokens):
@@ -175,15 +212,35 @@ def reorder_recover(tokens):
     return rewritten
 
 
-def run_checker(db_path, workspace, env=None):
+def run_checker(db_path, workspace, env=None, expected_dir=None):
+    cmd = [sys.executable, CHECKER, db_path, "--workspace", workspace]
+    if expected_dir is not None:
+        cmd.extend(["--expected-dir", expected_dir])
     proc = subprocess.run(
-        [sys.executable, CHECKER, db_path, "--workspace", workspace],
+        cmd,
         check=False,
         capture_output=True,
         text=True,
         env=env,
     )
     return proc.returncode, proc.stdout.splitlines(), proc.stderr
+
+
+def unpack_case(item):
+    if len(item) == 5:
+        return item
+    return (*item, None)
+
+
+def write_expected_dir(directory, files):
+    os.makedirs(directory, exist_ok=True)
+    paths = {}
+    for name, body in files.items():
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(body)
+        paths[name] = path
+    return directory, paths
 
 
 def write_db(directory, name, entries):
@@ -193,11 +250,15 @@ def write_db(directory, name, entries):
     return path
 
 
+def write_tu_file(directory, relative):
+    os.makedirs(os.path.join(directory, os.path.dirname(relative)), exist_ok=True)
+    with open(os.path.join(directory, relative), "w", encoding="utf-8") as handle:
+        handle.write("int cimplenote_tu;\n")
+
+
 def prepare_tree(directory):
-    for relative in ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp"):
-        os.makedirs(os.path.join(directory, os.path.dirname(relative)), exist_ok=True)
-        with open(os.path.join(directory, relative), "w", encoding="utf-8") as handle:
-            handle.write("int cimplenote_tu;\n")
+    for relative in ("src/app/MainWindow.cpp", TU, "tests/tst_smoke.cpp", CORE_TU, MD_TU):
+        write_tu_file(directory, relative)
     with open(os.path.join(directory, "w.cfg"), "w", encoding="utf-8") as handle:
         handle.write("-w\n")
     with open(os.path.join(directory, "silence.h"), "w", encoding="utf-8") as handle:
@@ -394,7 +455,7 @@ def build_cases(workspace, binary):
     return cases
 
 
-def _write_link_tree(binary, qt, extra=None):
+def _write_link_tree(binary, qt, extra=None, module_archives=()):
     for name, relative in checker.LINK_FILES:
         path = os.path.join(binary, relative)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -410,7 +471,8 @@ def _write_link_tree(binary, qt, extra=None):
                 "/usr/bin/llvm-ranlib-18 libcimplenote_window.a",
             ]
         else:
-            body = checker.link_body(name, qt)
+            archives = module_archives if name == "CimpleNote" else ()
+            body = checker.link_body(name, qt, module_archives=archives)
             if extra and name == "CimpleNote":
                 body = [body[0], body[1], extra, *body[2:]]
             lines = [shlex.join(["/usr/bin/clang++-18", *body])]
@@ -457,8 +519,20 @@ def main():
 
         structural = []
 
-        def remember(name, path, expected, must_fail):
-            structural.append((name, path, expected, must_fail))
+        def remember(name, path, expected, must_fail, expected_dir=None):
+            structural.append((name, path, expected, must_fail, expected_dir))
+
+        tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
+        if pin_errors or tus != [
+            "src/app/MainWindow.cpp",
+            "src/app/main.cpp",
+            "tests/tst_smoke.cpp",
+        ]:
+            failures.append(
+                "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
+            )
+        else:
+            print("CONTROL expected-tu-union | " + repr(tus), flush=True)
 
         missing_db = os.path.join(directory, "missing.json")
         remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
@@ -474,8 +548,146 @@ def main():
         empty_db = write_db(directory, "empty", [])
         remember("empty-database", empty_db, ["FAIL empty compile database"], True)
 
-        for name, path, expected, must_fail in structural:
-            code, actual, stderr = run_checker(path, workspace)
+        missing_pins = os.path.join(directory, "no-such-expected-dir")
+        remember(
+            "missing-expected-dir",
+            missing_db,
+            ["FAIL missing expected translation unit directory " + missing_pins],
+            True,
+            missing_pins,
+        )
+        empty_pin_dir = os.path.join(directory, "empty-expected-dir")
+        os.makedirs(empty_pin_dir, exist_ok=True)
+        remember(
+            "empty-expected-dir",
+            missing_db,
+            ["FAIL no expected translation unit files in " + empty_pin_dir],
+            True,
+            empty_pin_dir,
+        )
+        file_as_dir = os.path.join(directory, "expected-dir-is-file")
+        with open(file_as_dir, "w", encoding="utf-8") as handle:
+            handle.write("not a directory\n")
+        remember(
+            "expected-dir-is-file",
+            missing_db,
+            ["FAIL expected translation unit directory is not a directory " + file_as_dir],
+            True,
+            file_as_dir,
+        )
+        empty_file_dir, empty_file_paths = write_expected_dir(
+            os.path.join(directory, "empty-pin-file"),
+            {"app.txt": ""},
+        )
+        remember(
+            "empty-pin-file",
+            missing_db,
+            ["FAIL empty expected translation unit file " + empty_file_paths["app.txt"]],
+            True,
+            empty_file_dir,
+        )
+        comment_only_dir, comment_only_paths = write_expected_dir(
+            os.path.join(directory, "comment-only-pin-file"),
+            {"app.txt": "# no translation units\n"},
+        )
+        remember(
+            "comment-only-pin-file",
+            missing_db,
+            ["FAIL empty expected translation unit file " + comment_only_paths["app.txt"]],
+            True,
+            comment_only_dir,
+        )
+        blank_pin_dir, blank_pin_paths = write_expected_dir(
+            os.path.join(directory, "blank-pin-line"),
+            {"app.txt": "src/app/main.cpp\n\nsrc/app/MainWindow.cpp\n"},
+        )
+        remember(
+            "blank-pin-line",
+            missing_db,
+            ["FAIL blank expected translation unit line " + blank_pin_paths["app.txt"]],
+            True,
+            blank_pin_dir,
+        )
+        dup_across_dir, dup_across_paths = write_expected_dir(
+            os.path.join(directory, "dup-across-pin-files"),
+            {
+                "a.txt": "src/app/main.cpp\n",
+                "b.txt": "src/app/main.cpp\n",
+            },
+        )
+        remember(
+            "duplicate-tu-across-pin-files",
+            missing_db,
+            [
+                "FAIL duplicate expected translation unit src/app/main.cpp in "
+                + dup_across_paths["b.txt"]
+            ],
+            True,
+            dup_across_dir,
+        )
+        dup_within_dir, dup_within_paths = write_expected_dir(
+            os.path.join(directory, "dup-within-pin-file"),
+            {"app.txt": "src/app/main.cpp\nsrc/app/main.cpp\n"},
+        )
+        remember(
+            "duplicate-tu-within-pin-file",
+            missing_db,
+            [
+                "FAIL duplicate expected translation unit src/app/main.cpp in "
+                + dup_within_paths["app.txt"]
+            ],
+            True,
+            dup_within_dir,
+        )
+        utf_dir = os.path.join(directory, "non-utf8-pin-file")
+        os.makedirs(utf_dir, exist_ok=True)
+        utf_path = os.path.join(utf_dir, "app.txt")
+        with open(utf_path, "wb") as handle:
+            handle.write(b"\xff\xfe src/app/main.cpp\n")
+        remember(
+            "non-utf8-pin-file",
+            missing_db,
+            ["FAIL expected translation unit file is not valid UTF-8 " + utf_path],
+            True,
+            utf_dir,
+        )
+        malformed_dir, malformed_paths = write_expected_dir(
+            os.path.join(directory, "malformed-pin-line"),
+            {"app.txt": "src/app/main.cpp extra\n"},
+        )
+        remember(
+            "malformed-pin-line",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + malformed_paths["app.txt"]],
+            True,
+            malformed_dir,
+        )
+        dot_pin_dir, dot_pin_paths = write_expected_dir(
+            os.path.join(directory, "dot-pin-path"),
+            {"app.txt": "./src/app/main.cpp\n"},
+        )
+        remember(
+            "dot-pin-path",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + dot_pin_paths["app.txt"]],
+            True,
+            dot_pin_dir,
+        )
+        slash_pin_dir, slash_pin_paths = write_expected_dir(
+            os.path.join(directory, "double-slash-pin-path"),
+            {"app.txt": "src//app/main.cpp\n"},
+        )
+        remember(
+            "double-slash-pin-path",
+            missing_db,
+            ["FAIL malformed expected translation unit line " + slash_pin_paths["app.txt"]],
+            True,
+            slash_pin_dir,
+        )
+
+        for item in structural:
+            name, path, expected, must_fail, expected_dir = unpack_case(item)
+            code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
             else:
@@ -720,10 +932,297 @@ def main():
             True,
         ))
 
+        core_archive = "../core/libcimplenote_core.a"
+        link_core_pass_dir = os.path.join(directory, "link-core-pass")
+        os.makedirs(link_core_pass_dir, exist_ok=True)
+        with open(
+            os.path.join(link_core_pass_dir, "CMakeCache.txt"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("# synthetic cmake cache for the module link pin\n")
+        core_pass_pins, _ = write_expected_dir(
+            os.path.join(directory, "link-core-pass-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+            },
+        )
+        core_pass_entries = database(
+            workspace, link_core_pass_dir, good_tokens(TU, workspace, link_core_pass_dir)
+        )
+        core_pass_entries.append(
+            command_entry(
+                workspace,
+                CORE_TU,
+                core_tokens(workspace, link_core_pass_dir),
+            )
+        )
+        core_pass_db = write_db(
+            link_core_pass_dir, "compile_commands", core_pass_entries
+        )
+        _write_link_tree(
+            link_core_pass_dir, QT, module_archives=(core_archive,)
+        )
+        fixtures.append((
+            "link-core-module-pass",
+            core_pass_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(CORE_TU, []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+                "PASS link cimplenote_window allowlist",
+                "PASS link CimpleNote allowlist",
+                "PASS link tst_smoke allowlist",
+            ],
+            False,
+            core_pass_pins,
+        ))
+
+        link_core_fail_dir = os.path.join(directory, "link-core-fail")
+        os.makedirs(link_core_fail_dir, exist_ok=True)
+        with open(
+            os.path.join(link_core_fail_dir, "CMakeCache.txt"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("# synthetic cmake cache for the unexpected archive\n")
+        core_fail_db = write_db(
+            link_core_fail_dir,
+            "compile_commands",
+            database(
+                workspace,
+                link_core_fail_dir,
+                good_tokens(TU, workspace, link_core_fail_dir),
+            ),
+        )
+        _write_link_tree(
+            link_core_fail_dir, QT, module_archives=(core_archive,)
+        )
+        fixtures.append((
+            "link-core-module-unexpected",
+            core_fail_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+                "PASS link cimplenote_window allowlist",
+                "FAIL link CimpleNote contains token " + core_archive,
+                "PASS link tst_smoke allowlist",
+            ],
+            True,
+        ))
+
+        union_dir, _ = write_expected_dir(
+            os.path.join(directory, "split-pin-union"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\n",
+                "tests.txt": "tests/tst_smoke.cpp\n",
+            },
+        )
+        union_tus, union_errors = checker.load_expected_translation_units(union_dir)
+        if union_errors or union_tus != [
+            "src/app/MainWindow.cpp",
+            "src/app/main.cpp",
+            "tests/tst_smoke.cpp",
+        ]:
+            failures.append(
+                "split-pin-union load\n  " + repr(union_tus) + " " + repr(union_errors)
+            )
+        else:
+            print("CONTROL split-pin-union | " + repr(union_tus), flush=True)
+        union_db = write_db(
+            directory,
+            "split-pin-union",
+            database(workspace, binary, good_tokens(TU, workspace, binary)),
+        )
+        fixtures.append((
+            "split-pin-union",
+            union_db,
+            framed([]),
+            False,
+            union_dir,
+        ))
+
+        module_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-new-tus-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+                "markdown.txt": MD_TU + "\n",
+            },
+        )
+        module_entries = database(
+            workspace, binary, good_tokens(TU, workspace, binary)
+        )
+        module_entries.append(
+            command_entry(workspace, CORE_TU, core_tokens(workspace, binary))
+        )
+        module_entries.append(
+            command_entry(workspace, MD_TU, markdown_tokens(workspace, binary))
+        )
+        module_db = write_db(directory, "module-new-tus", module_entries)
+        fixtures.append((
+            "module-new-tus",
+            module_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(CORE_TU, []),
+                *_gate_rows(MD_TU, []),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+            ],
+            False,
+            module_pin_dir,
+        ))
+
+        core_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-core-only-pins"),
+            {"core.txt": CORE_TU + "\n"},
+        )
+
+        def core_fixture(name, tokens, fail_lines, must_fail=True):
+            path = write_db(
+                directory,
+                name,
+                [command_entry(workspace, CORE_TU, tokens)],
+            )
+            fixtures.append((
+                name,
+                path,
+                _gate_rows(CORE_TU, fail_lines),
+                must_fail,
+                core_pin_dir,
+            ))
+
+        core_fixture(
+            "module-bad-define",
+            core_tokens(workspace, binary, extra=["-DFOO"]),
+            ["FAIL " + CORE_TU + " contains token -DFOO"],
+        )
+        core_fixture(
+            "module-bad-include",
+            core_tokens(
+                workspace, binary, extra=["-I/tmp/cimplenote-outside-include"]
+            ),
+            [
+                "FAIL "
+                + CORE_TU
+                + " contains token -I/tmp/cimplenote-outside-include"
+            ],
+        )
+        core_fixture(
+            "module-missing-std",
+            core_tokens(workspace, binary, drop="-std=c++20"),
+            ["FAIL " + CORE_TU + " missing -std=c++20"],
+        )
+        core_fixture(
+            "module-dropped-sanitize",
+            core_tokens(workspace, binary, drop="-fsanitize=address,undefined"),
+            [
+                "FAIL " + CORE_TU + " missing -fsanitize=address,undefined",
+                *["FAIL " + CORE_TU + " cc1 missing sanitizer " + name for name in CC1_NAMES],
+            ],
+        )
+        core_fixture(
+            "module-relative-include-escape",
+            core_tokens(workspace, binary, extra=["-I../repo2/include"]),
+            ["FAIL " + CORE_TU + " contains token -I../repo2/include"],
+        )
+
+        md_pin_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-md-only-pins"),
+            {"markdown.txt": MD_TU + "\n"},
+        )
+        md_isystem_db = write_db(
+            directory,
+            "module-markdown-isystem",
+            [
+                command_entry(
+                    workspace,
+                    MD_TU,
+                    markdown_tokens(
+                        workspace, binary, extra=["-isystem", "/tmp/repo2/include"]
+                    ),
+                )
+            ],
+        )
+        fixtures.append((
+            "module-markdown-isystem",
+            md_isystem_db,
+            _gate_rows(
+                MD_TU,
+                ["FAIL " + MD_TU + " contains token /tmp/repo2/include"],
+            ),
+            True,
+            md_pin_dir,
+        ))
+        md_qt_define_db = write_db(
+            directory,
+            "module-markdown-qt-define",
+            [
+                command_entry(
+                    workspace,
+                    MD_TU,
+                    markdown_tokens(
+                        workspace, binary, extra=["-DQT_WIDGETS_LIB"]
+                    ),
+                )
+            ],
+        )
+        fixtures.append((
+            "module-markdown-qt-define",
+            md_qt_define_db,
+            _gate_rows(
+                MD_TU,
+                ["FAIL " + MD_TU + " contains token -DQT_WIDGETS_LIB"],
+            ),
+            True,
+            md_pin_dir,
+        ))
+
+        wrong_qt_dir, _ = write_expected_dir(
+            os.path.join(directory, "module-wrong-qt-prefix-pins"),
+            {
+                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
+                "core.txt": CORE_TU + "\n",
+            },
+        )
+        wrong_qt_entries = database(
+            workspace, binary, good_tokens(TU, workspace, binary)
+        )
+        wrong_qt_entries.append(
+            command_entry(
+                workspace,
+                CORE_TU,
+                core_tokens(
+                    workspace,
+                    binary,
+                    extra=["-isystem", "/tmp/repo2/include/QtCore"],
+                ),
+            )
+        )
+        wrong_qt_db = write_db(directory, "module-wrong-qt-prefix", wrong_qt_entries)
+        fixtures.append((
+            "module-wrong-qt-prefix",
+            wrong_qt_db,
+            [
+                *_gate_rows("src/app/MainWindow.cpp", []),
+                *_gate_rows("src/app/main.cpp", []),
+                *_gate_rows(
+                    CORE_TU,
+                    ["FAIL " + CORE_TU + " contains token /tmp/repo2/include/QtCore"],
+                ),
+                *_gate_rows("tests/tst_smoke.cpp", []),
+            ],
+            True,
+            wrong_qt_dir,
+        ))
+
         killed = 0
         mutants = []
-        for name, path, expected, must_fail in fixtures:
-            code, actual, stderr = run_checker(path, workspace)
+        for item in fixtures:
+            name, path, expected, must_fail, expected_dir = unpack_case(item)
+            code, actual, stderr = run_checker(
+                path, workspace, expected_dir=expected_dir
+            )
             if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
                 failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
                 continue
@@ -746,8 +1245,11 @@ def main():
             env["CIMPLENOTE_DISABLE_CHECKS"] = check_name
             noticed = False
             still = 0
-            for name, path, expected, must_fail in fixtures:
-                code, actual, stderr = run_checker(path, workspace, env)
+            for item in fixtures:
+                name, path, expected, must_fail, expected_dir = unpack_case(item)
+                code, actual, stderr = run_checker(
+                    path, workspace, env, expected_dir=expected_dir
+                )
                 if must_fail and code != 0:
                     still += 1
                 if actual != expected or stderr or (must_fail and code == 0) or ((not must_fail) and code != 0):
