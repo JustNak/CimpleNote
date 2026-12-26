@@ -869,6 +869,9 @@ void testListQuoteSetextImage()
         const ScanResult hr = MarkdownEngine::scanLine("---", la.outState);
         CHECK(hasKind(hr.spans, SpanKind::ThematicBreak));
         CHECK(!hasKind(hr.spans, SpanKind::Heading));
+        CHECK(hr.outState.listDepth() == 0);
+        CHECK(hr.outState.contentIndent() == 0);
+        CHECK(!hr.outState.listOrdered());
         const ScanResult oa = MarkdownEngine::scanLine("1. a", BlockState::none());
         CHECK(hasKind(oa.spans, SpanKind::ListMarker));
         const ScanResult eq = MarkdownEngine::scanLine("===", oa.outState);
@@ -933,6 +936,45 @@ void testListQuoteSetextImage()
         const ScanResult col0Atx = MarkdownEngine::scanLine("# h", item.outState);
         CHECK(hasKind(col0Atx.spans, SpanKind::Heading));
         CHECK(col0Atx.outState.listDepth() == 0);
+    }
+
+    CHECK_HTML("- a\n    ```\nz\n      ```\n- b",
+               "<ul>\n<li>a\n<pre><code>z\n  ```\n- b\n</code></pre>\n</li>\n</ul>\n");
+    {
+        ScanResult s = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("    ```", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::CodeBlock));
+        CHECK(s.outState.kind() == BlockState::Kind::Fence);
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("z", s.outState);
+        CHECK(s.outState.kind() == BlockState::Kind::Fence);
+        s = MarkdownEngine::scanLine("      ```", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::CodeBlock));
+        CHECK(s.outState.kind() == BlockState::Kind::Fence);
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("- b", s.outState);
+        CHECK(s.outState.kind() == BlockState::Kind::Fence);
+        CHECK(!hasKind(s.spans, SpanKind::ListMarker));
+        CHECK_LIST_STATE(s, 1, 2);
+    }
+
+    CHECK_HTML("- a\n    ```\nz\n     ```\n- b",
+               "<ul>\n<li>a\n<pre><code>z\n</code></pre>\n</li>\n<li>b</li>\n</ul>\n");
+    {
+        ScanResult s = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("    ```", s.outState);
+        CHECK(s.outState.kind() == BlockState::Kind::Fence);
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("z", s.outState);
+        s = MarkdownEngine::scanLine("     ```", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::CodeBlock));
+        CHECK(s.outState.kind() != BlockState::Kind::Fence);
+        CHECK_LIST_STATE(s, 1, 2);
+        s = MarkdownEngine::scanLine("- b", s.outState);
+        CHECK(hasKind(s.spans, SpanKind::ListMarker));
+        CHECK_LIST_STATE(s, 1, 2);
     }
 
     CHECK_HTML("- a\n # h\n    code",

@@ -130,7 +130,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         std::size_t index = 0;
         markQuotes(line, inState.quoteDepth(), r.spans, qdepth, index);
         const std::string_view rest = line.substr(index);
-        const int closeMax = inState.fenceIndent() + 3 > 3 ? inState.fenceIndent() + 3 : 3;
+        const int closeMax = fenceMatchMaxIndent(inState.listDepth(), inState.contentIndent());
         const FenceMatch close = matchFence(rest, closeMax);
         if (isFenceCloser(close, inState.fenceChar(), inState.fenceLength())) {
             addSpan(r.spans, u32(index + close.fenceAt), u32(index + close.fenceEnd), SpanKind::CodeBlock);
@@ -222,6 +222,8 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
         r.outState.setListDepth(0);
+        r.outState.setContentIndent(0);
+        r.outState.setListOrdered(false);
         return r;
     }
 
