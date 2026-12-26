@@ -384,10 +384,20 @@ void testCheckerR1()
     CHECK(MarkdownEngine::renderHtml("[x]( JAVASCRIPT:alert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[click](javascript%3Aalert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[click](javascript%3aalert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&#58;alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&#x3a;alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript&colon;alert(1))").find("href=") == std::string::npos);
+    CHECK(MarkdownEngine::renderHtml("[x](javascript%253Aalert(1))").find("href=") == std::string::npos);
     CHECK_HTML("[ok](https://ex.com)", "<p><a href=\"https://ex.com\">ok</a></p>\n");
     CHECK_HTML("[ok](/rel)", "<p><a href=\"/rel\">ok</a></p>\n");
     CHECK_HTML("[ok](#frag)", "<p><a href=\"#frag\">ok</a></p>\n");
     CHECK_HTML("[ok](mailto:a@b.com)", "<p><a href=\"mailto:a@b.com\">ok</a></p>\n");
+    CHECK_HTML("[ok](http%3A//example.com)", "<p><a href=\"http%3A//example.com\">ok</a></p>\n");
+    CHECK_HTML("[ok](foo/bar.md)", "<p><a href=\"foo/bar.md\">ok</a></p>\n");
+    CHECK_HTML("[ok](foo%20bar.md)", "<p><a href=\"foo%20bar.md\">ok</a></p>\n");
+    CHECK_HTML("[ok](#section)", "<p><a href=\"#section\">ok</a></p>\n");
+    CHECK_HTML("[ok](./a:b)", "<p><a href=\"./a:b\">ok</a></p>\n");
+    CHECK_HTML("[ok](foo#bar)", "<p><a href=\"foo#bar\">ok</a></p>\n");
     const std::string tableJs = "| h |\n| --- |\n| [click](javascript:alert(1)) |\n";
     const std::string tableHtml = MarkdownEngine::renderHtml(tableJs);
     CHECK(tableHtml.find("href=") == std::string::npos);
@@ -791,8 +801,8 @@ void testListQuoteSetextImage()
     const std::string quoteList =
         "<ul>\n<li>a\n<blockquote>\n<ul>\n<li>b</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n";
     CHECK_HTML("- a\n> - b", quoteList);
-    CHECK(quoteList.find("<blockquote>\n<ul>\n<li>") != std::string::npos);
     const std::string quoteListHtml = MarkdownEngine::renderHtml("- a\n> - b");
+    CHECK(quoteListHtml.find("<blockquote>\n<ul>\n<li>") != std::string::npos);
     CHECK(quoteListHtml.find("<blockquote>\n<li>") == std::string::npos);
     CHECK(quoteListHtml.find("<blockquote><li>") == std::string::npos);
     CHECK_HTML("- a\n> - b\n> - c",
@@ -855,6 +865,39 @@ void testListQuoteSetextImage()
     const std::string qFenceInLi = MarkdownEngine::renderHtml("> - a\n>   ```\n>   hello\n>   ```\n> - b");
     CHECK(countNeedle(qFenceInLi, "<ul>") == 1);
     CHECK(qFenceInLi.find("<li>a\n<pre><code>hello\n</code></pre>") != std::string::npos);
+
+    const std::string nestedFenceMd = "- a\n  - b\n    ```\n    z\n    ```\n  - c";
+    const std::string nestedFenceHtml = MarkdownEngine::renderHtml(nestedFenceMd);
+    CHECK_HTML(nestedFenceMd,
+               "<ul>\n<li>a\n<ul>\n<li>b\n<pre><code>z\n</code></pre>\n</li>\n<li>c</li>\n</ul>\n"
+               "</li>\n</ul>\n");
+    CHECK(nestedFenceHtml.find("<pre><code>z\n</code></pre>") != std::string::npos);
+    CHECK(countNeedle(nestedFenceHtml, "<ul>") == countNeedle(nestedFenceHtml, "</ul>"));
+    CHECK(countNeedle(nestedFenceHtml, "<li>") == countNeedle(nestedFenceHtml, "</li>"));
+    CHECK(nestedFenceHtml.find("<blockquote>\n<li>") == std::string::npos);
+    CHECK(nestedFenceHtml.find("<blockquote><li>") == std::string::npos);
+    CHECK(nestedFenceHtml.find("</ul>\n<li>") == std::string::npos);
+    {
+        const ScanResult item = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(item.outState.listDepth() > 0);
+        const ScanResult atx = MarkdownEngine::scanLine("  # h", item.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.listDepth() > 0);
+        const ScanResult fen = MarkdownEngine::scanLine("  ```", item.outState);
+        CHECK(hasKind(fen.spans, SpanKind::CodeBlock));
+        CHECK(fen.outState.listDepth() > 0);
+        const ScanResult nested = MarkdownEngine::scanLine("  - b", item.outState);
+        CHECK(nested.outState.listDepth() > 1);
+        const ScanResult deepFen = MarkdownEngine::scanLine("    ```", nested.outState);
+        CHECK(hasKind(deepFen.spans, SpanKind::CodeBlock));
+        CHECK(deepFen.outState.listDepth() > 0);
+        const ScanResult col0 = MarkdownEngine::scanLine("```", item.outState);
+        CHECK(hasKind(col0.spans, SpanKind::CodeBlock));
+        CHECK(col0.outState.listDepth() == 0);
+        const ScanResult col0Atx = MarkdownEngine::scanLine("# h", item.outState);
+        CHECK(hasKind(col0Atx.spans, SpanKind::Heading));
+        CHECK(col0Atx.outState.listDepth() == 0);
+    }
 }
 
 } // namespace

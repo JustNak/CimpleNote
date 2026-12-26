@@ -84,7 +84,8 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         std::size_t index = 0;
         markQuotes(line, inState.quoteDepth(), r.spans, qdepth, index);
         const std::string_view rest = line.substr(index);
-        const FenceMatch close = matchFence(rest);
+        const int closeMax = inState.fenceIndent() + 3 > 3 ? inState.fenceIndent() + 3 : 3;
+        const FenceMatch close = matchFence(rest, closeMax);
         if (isFenceCloser(close, inState.fenceChar(), inState.fenceLength())) {
             addSpan(r.spans, u32(index + close.fenceAt), u32(index + close.fenceEnd), SpanKind::CodeBlock);
             r.outState.clearFence();
@@ -146,7 +147,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
     if (atx > 0) {
         std::size_t hashes = 0;
         std::size_t hi = 0;
-        countIndent(rest, hi);
+        const int atxIndent = countIndent(rest, hi);
         while (hi + hashes < rest.size() && rest[hi + hashes] == '#') {
             ++hashes;
         }
@@ -155,7 +156,9 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        r.outState.setListDepth(0);
+        if (atxIndent == 0) {
+            r.outState.setListDepth(0);
+        }
         return r;
     }
 
@@ -178,7 +181,8 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         return r;
     }
 
-    const FenceMatch fence = matchFence(rest);
+    const FenceMatch fence =
+        matchFence(rest, fenceMatchMaxIndent(inState.listDepth(), inState.contentIndent()));
     if (fence.ok) {
         addSpan(r.spans, u32(index + fence.fenceAt), u32(index + fence.fenceEnd), SpanKind::CodeBlock);
         if (!fence.info.empty()) {
@@ -189,7 +193,9 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setQuoteDepth(qdepth);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        r.outState.setListDepth(0);
+        if (fence.indent == 0) {
+            r.outState.setListDepth(0);
+        }
         return r;
     }
 

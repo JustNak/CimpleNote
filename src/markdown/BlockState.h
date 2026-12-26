@@ -110,7 +110,7 @@ struct ListMatch {
 bool isThematicBreak(std::string_view line) noexcept;
 bool isSetextUnderline(std::string_view line, int& level) noexcept;
 int atxHeadingLevel(std::string_view line, std::size_t& contentAt, std::size_t& contentEnd) noexcept;
-FenceMatch matchFence(std::string_view line) noexcept;
+FenceMatch matchFence(std::string_view line, int maxIndent = 3) noexcept;
 ListMatch matchList(std::string_view line, int minIndent) noexcept;
 bool isTableDelimiterRow(std::string_view line) noexcept;
 int countTableCells(std::string_view line) noexcept;
@@ -190,6 +190,83 @@ inline bool isFenceCloser(const FenceMatch& close, char openCh, int openLen) noe
     return close.ok && close.ch == openCh && close.length >= openLen && close.info.empty();
 }
 
+inline int fenceMatchMaxIndent(int listDepth, int contentIndent) noexcept
+{
+    if (listDepth <= 0) {
+        return 3;
+    }
+    const int cap = contentIndent + 3;
+    return cap > 3 ? cap : 3;
+}
+
+inline char hrefAsciiLower(char c) noexcept
+{
+    if (c >= 'A' && c <= 'Z') {
+        return static_cast<char>(c - 'A' + 'a');
+    }
+    return c;
+}
+
+// Length of a scheme separator at k, or 0. Recognizes `:`, `%3A`, `%253A`,
+// `&colon;`, `&#58;` / `&#0*58;`, and `&#x0*3a;` / `&#X0*3A;`.
+inline std::size_t hrefSchemeSepLen(std::string_view dest, std::size_t k) noexcept
+{
+    const std::size_t n = dest.size();
+    if (k >= n) {
+        return 0;
+    }
+    if (dest[k] == ':') {
+        return 1;
+    }
+    if (dest[k] == '%') {
+        if (k + 4 < n && dest[k + 1] == '2' && dest[k + 2] == '5' && dest[k + 3] == '3'
+            && (dest[k + 4] == 'a' || dest[k + 4] == 'A')) {
+            return 5;
+        }
+        if (k + 2 < n && dest[k + 1] == '3' && (dest[k + 2] == 'a' || dest[k + 2] == 'A')) {
+            return 3;
+        }
+        return 0;
+    }
+    if (dest[k] != '&') {
+        return 0;
+    }
+    if (k + 7 <= n) {
+        bool colonEnt = true;
+        const char lit[] = "&colon;";
+        for (std::size_t i = 0; i < 7; ++i) {
+            if (hrefAsciiLower(dest[k + i]) != lit[i]) {
+                colonEnt = false;
+                break;
+            }
+        }
+        if (colonEnt) {
+            return 7;
+        }
+    }
+    if (k + 1 >= n || dest[k + 1] != '#') {
+        return 0;
+    }
+    std::size_t p = k + 2;
+    if (p < n && (dest[p] == 'x' || dest[p] == 'X')) {
+        ++p;
+        while (p < n && dest[p] == '0') {
+            ++p;
+        }
+        if (p + 2 < n && dest[p] == '3' && (dest[p + 1] == 'a' || dest[p + 1] == 'A') && dest[p + 2] == ';') {
+            return (p + 3) - k;
+        }
+        return 0;
+    }
+    while (p < n && dest[p] == '0') {
+        ++p;
+    }
+    if (p + 2 < n && dest[p] == '5' && dest[p + 1] == '8' && dest[p + 2] == ';') {
+        return (p + 3) - k;
+    }
+    return 0;
+}
+
 inline bool hrefIsSafe(std::string_view dest) noexcept
 {
     std::size_t i = 0;
@@ -203,16 +280,14 @@ inline bool hrefIsSafe(std::string_view dest) noexcept
     std::size_t colon = dest.size();
     for (std::size_t k = 0; k < dest.size(); ++k) {
         const char ch = dest[k];
-        if (ch == ':') {
+        if ((ch == ':' || ch == '%' || ch == '&') && hrefSchemeSepLen(dest, k) != 0) {
             colon = k;
             break;
         }
-        if (ch == '%' && k + 2 < dest.size() && dest[k + 1] == '3'
-            && (dest[k + 2] == 'a' || dest[k + 2] == 'A')) {
-            colon = k;
-            break;
+        if (ch == '/' || ch == '?') {
+            return true;
         }
-        if (ch == '/' || ch == '?' || ch == '#') {
+        if (ch == '#') {
             return true;
         }
     }
@@ -224,11 +299,7 @@ inline bool hrefIsSafe(std::string_view dest) noexcept
             return false;
         }
         for (std::size_t k = 0; k < n; ++k) {
-            char a = dest[k];
-            if (a >= 'A' && a <= 'Z') {
-                a = static_cast<char>(a - 'A' + 'a');
-            }
-            if (a != p[k]) {
+            if (hrefAsciiLower(dest[k]) != p[k]) {
                 return false;
             }
         }

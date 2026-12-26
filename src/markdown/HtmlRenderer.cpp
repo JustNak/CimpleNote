@@ -455,7 +455,8 @@ std::string HtmlRenderer::render(std::string_view doc)
             int qdepth = 0;
             std::size_t idx = consumeQuotes(line, 0, f.quoteDepth, qdepth);
             std::string_view rest = line.substr(idx);
-            const FenceMatch close = matchFence(rest);
+            const int closeMax = f.fenceIndent + 3 > 3 ? f.fenceIndent + 3 : 3;
+            const FenceMatch close = matchFence(rest, closeMax);
             if (isFenceCloser(close, f.fenceCh, f.fenceLen)) {
                 closeFence(out, st);
                 continue;
@@ -585,7 +586,11 @@ std::string HtmlRenderer::render(std::string_view doc)
             continue;
         }
 
-        const FenceMatch fence = matchFence(rest);
+        int listContentIndent = 0;
+        if (const Frame* inn = innermostList(st)) {
+            listContentIndent = inn->contentIndent;
+        }
+        const FenceMatch fence = matchFence(rest, fenceMatchMaxIndent(listDepth(st), listContentIndent));
         if (fence.ok && !fence.info.empty()) {
             closePara(out, st);
             finishTable();

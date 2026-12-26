@@ -336,12 +336,15 @@ int atxHeadingLevel(std::string_view line, std::size_t& contentAt, std::size_t& 
     return static_cast<int>(hashes);
 }
 
-FenceMatch matchFence(std::string_view line) noexcept
+FenceMatch matchFence(std::string_view line, int maxIndent) noexcept
 {
     FenceMatch m;
     std::size_t i = 0;
     const int indent = countIndent(line, i);
-    if (indent > 3 || i >= line.size()) {
+    if (maxIndent < 3) {
+        maxIndent = 3;
+    }
+    if (indent > maxIndent || i >= line.size()) {
         return m;
     }
     const char ch = line[i];
