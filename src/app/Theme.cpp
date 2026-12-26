@@ -54,6 +54,15 @@ QPalette makePalette(bool dark)
     const QColor disabledText = colorFromHex(dark ? "#8A929C" : "#7A828C");
     setActiveAndInactive(palette, QPalette::PlaceholderText, disabledText);
 
+    const QColor darkColor = palette.color(QPalette::Active, QPalette::Dark);
+    const QColor highlightColor = palette.color(QPalette::Active, QPalette::Highlight);
+    const QColor highlightedTextColor = palette.color(QPalette::Active, QPalette::HighlightedText);
+    setActiveAndInactive(palette, QPalette::Shadow, darkColor);
+    setActiveAndInactive(palette, QPalette::Accent, highlightColor);
+    setActiveAndInactive(palette, QPalette::Link, highlightColor);
+    setActiveAndInactive(palette, QPalette::LinkVisited, highlightColor);
+    setActiveAndInactive(palette, QPalette::BrightText, highlightedTextColor);
+
     for (int index = 0; index < QPalette::NColorRoles; ++index) {
         const auto role = static_cast<QPalette::ColorRole>(index);
         if (role == QPalette::NoRole) {

@@ -69,6 +69,11 @@ private:
             QCOMPARE(palette.color(group, QPalette::ToolTipBase), toolTipBase);
             QCOMPARE(palette.color(group, QPalette::ToolTipText), toolTipText);
             QCOMPARE(palette.color(group, QPalette::PlaceholderText), disabledText);
+            QCOMPARE(palette.color(group, QPalette::Shadow), darkRole);
+            QCOMPARE(palette.color(group, QPalette::Accent), highlight);
+            QCOMPARE(palette.color(group, QPalette::Link), highlight);
+            QCOMPARE(palette.color(group, QPalette::LinkVisited), highlight);
+            QCOMPARE(palette.color(group, QPalette::BrightText), highlightedText);
         }
 
         QCOMPARE(palette.color(QPalette::Disabled, QPalette::Text), disabledText);
@@ -207,6 +212,11 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY2(darkNs < 16000000,
              qPrintable(QStringLiteral("Dark theme switch took %1 ns").arg(darkNs)));
     QVERIFY2(lightNs < 16000000,
+             qPrintable(QStringLiteral("Light theme switch took %1 ns").arg(lightNs)));
+#else
+    QVERIFY2(darkNs < 50000000,
+             qPrintable(QStringLiteral("Dark theme switch took %1 ns").arg(darkNs)));
+    QVERIFY2(lightNs < 50000000,
              qPrintable(QStringLiteral("Light theme switch took %1 ns").arg(lightNs)));
 #endif
 }
