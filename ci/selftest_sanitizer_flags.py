@@ -524,19 +524,39 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cimplenote-flag-mutants-") as directory:
         prepare_tree(directory)
         workspace = directory
+        app_only_pins, _ = write_expected_dir(
+            os.path.join(directory, "app-only-expected"),
+            {
+                "app.txt": (
+                    "src/app/MainWindow.cpp\n"
+                    "src/app/main.cpp\n"
+                    "tests/tst_smoke.cpp\n"
+                )
+            },
+        )
+
+        def pins_for(explicit):
+            return app_only_pins if explicit is None else explicit
 
         structural = []
 
         def remember(name, path, expected, must_fail, expected_dir=None):
             structural.append((name, path, expected, must_fail, expected_dir))
 
-        app_only_pins, _ = write_expected_dir(
-            os.path.join(directory, "app-only-pins"),
-            {"app.txt": APP_PIN_BODY},
-        )
-
         expected_dir = checker.default_expected_dir()
         tus, pin_errors = checker.load_expected_translation_units(expected_dir)
+        expected_union = [
+            "src/app/MainWindow.cpp",
+            "src/app/main.cpp",
+            "src/core/Document.cpp",
+            "src/storage/FileLoader.cpp",
+            "src/storage/SafeWrite.cpp",
+            "tests/tst_core.cpp",
+            "tests/tst_perf_editor.cpp",
+            "tests/tst_perf_startup.cpp",
+            "tests/tst_smoke.cpp",
+            "tests/tst_storage.cpp",
+        ]
         missing_app = [path for path in APP_TUS if path not in tus]
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         missing_files = [
@@ -544,7 +564,7 @@ def main():
             for path in tus
             if not os.path.isfile(os.path.join(repo_root, path.replace("/", os.sep)))
         ]
-        if pin_errors or missing_app or missing_files:
+        if pin_errors or tus != expected_union or missing_app or missing_files:
             failures.append(
                 "default expected TU union\n  "
                 + repr(tus)
@@ -718,9 +738,9 @@ def main():
 
         for item in structural:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
-            if expected_dir is None:
-                expected_dir = app_only_pins
-            code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
+            code, actual, stderr = run_checker(
+                path, workspace, expected_dir=pins_for(expected_dir)
+            )
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
             else:
@@ -1253,10 +1273,8 @@ def main():
         mutants = []
         for item in fixtures:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
-            if expected_dir is None:
-                expected_dir = app_only_pins
             code, actual, stderr = run_checker(
-                path, workspace, expected_dir=expected_dir
+                path, workspace, expected_dir=pins_for(expected_dir)
             )
             if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
                 failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
@@ -1282,10 +1300,8 @@ def main():
             still = 0
             for item in fixtures:
                 name, path, expected, must_fail, expected_dir = unpack_case(item)
-                if expected_dir is None:
-                    expected_dir = app_only_pins
                 code, actual, stderr = run_checker(
-                    path, workspace, env, expected_dir=expected_dir
+                    path, workspace, env, expected_dir=pins_for(expected_dir)
                 )
                 if must_fail and code != 0:
                     still += 1
