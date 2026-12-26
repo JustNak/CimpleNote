@@ -12,7 +12,7 @@ namespace cimplenote {
 
 // U5a Markdown engine.
 //
-// Supported subset (one grammar for scanLine and renderHtml):
+// Supported subset:
 //   ATX (# .. ######) and setext (=== / ---) headings
 //   paragraphs, thematic breaks (---, ***, ___)
 //   block quotes (>), ordered (1.) and unordered (- / * / +) lists,
@@ -24,13 +24,21 @@ namespace cimplenote {
 //   backslash escapes (\* \[ etc.), hard breaks (two trailing spaces or \)
 //   GFM tables (header + delimiter + body)
 //
+// scanLine and renderHtml share the same core grammar, with exact parity for
+// single lists, siblings, quotes, fences, tables, and standard 2-space nested
+// lists. BlockState is a zero-allocation 31-bit int for
+// QSyntaxHighlighter::setCurrentBlockState (see BlockState.h): it packs
+// innermost contentIndent plus list depth 0..15, not an ancestor indent stack.
+// Multi-level heterogeneous ancestor list-indent stacks (for example ordered
+// outer ci=3 + nested list + indent-2 ATX) are resolved exactly by
+// full-document renderHtml.
+//
 // Out of subset (emitted as escaped literal text):
 //   raw HTML blocks, link reference definitions, HTML entities beyond
 //   &amp; &lt; &gt; &quot; &apos;
 //
-// scanLine returns UTF-8 byte spans. BlockState packs into a non-negative
-// int32_t (see BlockState.h) so QSyntaxHighlighter can store it with no table.
-// scanCounter counts scanLine calls for incremental re-scan tests.
+// scanLine returns UTF-8 byte spans. scanCounter counts scanLine calls for
+// incremental re-scan tests.
 struct ScanResult {
     BlockState outState{};
     std::vector<Span> spans;

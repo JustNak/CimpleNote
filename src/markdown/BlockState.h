@@ -10,16 +10,21 @@ namespace cimplenote {
 // toInt() is always a non-negative int32_t so Qt can store it directly.
 // fromInt(-1) (Qt's "no previous state") maps to the document-start value 0.
 //
+// Zero-allocation 31-bit contract: scanLine and renderHtml share the same core
+// grammar with exact parity for single lists, siblings, quotes, fences, tables,
+// and standard 2-space nested lists. Because userState() is one 32-bit word
+// (bit 31 always 0), this packs innermost contentIndent plus depth 0..15 rather
+// than an ancestor indent stack. Multi-level heterogeneous ancestor list-indent
+// stacks (e.g. ordered outer ci=3 + nested list + indent-2 ATX) are resolved
+// exactly by full-document renderHtml.
+//
 // Bit layout of the 32-bit word (bit 31 is always 0):
 //   [0..3]   kind            Kind (Document, Fence, IndentedCode, Table, Paragraph)
 //   [4..11]  fenceLen/cols   opening fence run length, or table-header cell count
 //                            0..255 (fence and table-candidate never overlap)
 //   [12]     fenceTilde      0 = backtick fence, 1 = tilde fence
 //   [13..17] indent          innermost list content indent 0..31, or (when
-//                            listDepth==0) a document-level fence opening indent.
-//                            QSyntaxHighlighter::userState() is one 32-bit word:
-//                            depth 0..15 plus that innermost indent, not an
-//                            ancestor indent stack.
+//                            listDepth==0) a document-level fence opening indent
 //   [18..21] quoteDepth      open block-quote depth 0..15
 //   [22..25] listDepth       open list depth 0..15
 //   [26]     setextCand      previous leaf was a paragraph (next ---/=== is setext)

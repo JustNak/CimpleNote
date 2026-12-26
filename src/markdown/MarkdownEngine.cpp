@@ -169,13 +169,14 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setTableHeaderCols(0);
     }
 
-    if (lineIsBlank(line)) {
+    if (rest.empty() || lineIsBlank(rest)) {
         r.outState.setLastBlank(true);
         r.outState.setSetextCandidate(false);
+        r.outState.setTableCandidate(false);
         r.outState.setInTable(false);
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setListDepth(0);
-        r.outState.setTableCandidate(false);
+        r.outState.setContentIndent(0);
         return r;
     }
 
