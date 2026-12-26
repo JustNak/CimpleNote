@@ -12,6 +12,10 @@ endif()
 
 add_test(NAME tst_smoke COMMAND tst_smoke)
 
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/app/tests.cmake")
+    include("${CMAKE_SOURCE_DIR}/src/app/tests.cmake")
+endif()
+
 add_test(
     NAME repo_rules
     COMMAND ${CMAKE_COMMAND}

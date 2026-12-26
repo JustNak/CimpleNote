@@ -1,0 +1,96 @@
+#include "Theme.h"
+
+#include <QApplication>
+#include <QColor>
+#include <QLatin1String>
+#include <QPalette>
+#include <QWidget>
+
+namespace {
+
+QColor colorFromHex(const char *hex)
+{
+    return QColor(QLatin1String(hex));
+}
+
+void setActiveAndInactive(QPalette &palette, QPalette::ColorRole role, const QColor &color)
+{
+    palette.setColor(QPalette::Active, role, color);
+    palette.setColor(QPalette::Inactive, role, color);
+}
+
+struct RoleHex {
+    QPalette::ColorRole role;
+    const char *light;
+    const char *dark;
+};
+
+const RoleHex kRoles[] = {
+    {QPalette::Window, "#D8DCE2", "#22272E"},
+    {QPalette::Button, "#D8DCE2", "#22272E"},
+    {QPalette::Base, "#F3F5F7", "#171B20"},
+    {QPalette::AlternateBase, "#E4E7EB", "#1C2127"},
+    {QPalette::Text, "#1A1F26", "#E6E8EB"},
+    {QPalette::WindowText, "#1A1F26", "#E6E8EB"},
+    {QPalette::ButtonText, "#1A1F26", "#E6E8EB"},
+    {QPalette::Highlight, "#3E5C8A", "#6B8FC4"},
+    {QPalette::HighlightedText, "#F3F5F7", "#171B20"},
+    {QPalette::Mid, "#B0B6BE", "#3E4650"},
+    {QPalette::Midlight, "#C4C9D0", "#323940"},
+    {QPalette::Dark, "#7A828C", "#0F1215"},
+    {QPalette::Light, "#EEF0F3", "#2C333B"},
+    {QPalette::ToolTipBase, "#1A1F26", "#E6E8EB"},
+    {QPalette::ToolTipText, "#F3F5F7", "#171B20"},
+};
+
+QPalette makePalette(bool dark)
+{
+    QPalette palette;
+    for (const RoleHex &entry : kRoles) {
+        const QColor color = colorFromHex(dark ? entry.dark : entry.light);
+        setActiveAndInactive(palette, entry.role, color);
+    }
+
+    const QColor disabledText = colorFromHex(dark ? "#8A929C" : "#7A828C");
+    setActiveAndInactive(palette, QPalette::PlaceholderText, disabledText);
+
+    for (int index = 0; index < QPalette::NColorRoles; ++index) {
+        const auto role = static_cast<QPalette::ColorRole>(index);
+        if (role == QPalette::NoRole) {
+            continue;
+        }
+        const QColor active = palette.color(QPalette::Active, role);
+        palette.setColor(QPalette::Inactive, role, active);
+        if (role == QPalette::Text || role == QPalette::WindowText || role == QPalette::ButtonText) {
+            palette.setColor(QPalette::Disabled, role, disabledText);
+        } else {
+            palette.setColor(QPalette::Disabled, role, active);
+        }
+    }
+    return palette;
+}
+
+} // namespace
+
+QPalette Theme::paletteFor(Qt::ColorScheme scheme)
+{
+    if (scheme == Qt::ColorScheme::Dark) {
+        return makePalette(true);
+    }
+    return makePalette(false);
+}
+
+void Theme::apply(Qt::ColorScheme scheme)
+{
+    QApplication *app = qApp;
+    if (app == nullptr) {
+        return;
+    }
+    const QPalette palette = paletteFor(scheme);
+    app->setPalette(palette);
+    const QWidgetList widgets = app->allWidgets();
+    for (QWidget *widget : widgets) {
+        widget->setPalette(palette);
+    }
+    app->setStyleSheet(app->styleSheet());
+}

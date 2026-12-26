@@ -68,8 +68,10 @@ import sys
 
 EXPECTED = [
     "src/app/MainWindow.cpp",
+    "src/app/Theme.cpp",
     "src/app/main.cpp",
     "tests/tst_smoke.cpp",
+    "tests/tst_theme.cpp",
 ]
 
 # g++ -print-file-name=libstdc++.so on the sanitizer image (Ubuntu 24.04, gcc 13).
@@ -106,6 +108,20 @@ STD = "-std=c++20"
 # isystem: suffixes of the Qt prefix, in the order CMake emits them.
 TU_SPEC = {
     "src/app/MainWindow.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+        ],
+    },
+    "src/app/Theme.cpp": {
         "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB"],
         "includes": [
             ("binary", "src/app/cimplenote_window_autogen/include"),
@@ -156,6 +172,28 @@ TU_SPEC = {
             "include/QtTest",
         ],
     },
+    "tests/tst_theme.cpp": {
+        "defines": [
+            "QT_CORE_LIB",
+            "QT_GUI_LIB",
+            ("QT_TESTCASE_BUILDDIR", ("binary", "tests")),
+            ("QT_TESTCASE_SOURCEDIR", ("source", "tests")),
+            "QT_TESTLIB_LIB",
+            "QT_WIDGETS_LIB",
+        ],
+        "includes": [
+            ("binary", "tests/tst_theme_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtCore",
+            "include",
+            "mkspecs/linux-g++",
+            "include/QtWidgets",
+            "include/QtGui",
+            "include/QtTest",
+        ],
+    },
 }
 
 # Link lines from link.txt, without the compiler path. {qt} is the prefix
@@ -184,10 +222,10 @@ def link_body(name, qt):
             qlib + "/libQt6Core.so.6.12.1",
         ]
         output = "CimpleNote"
-    elif name == "tst_smoke":
+    elif name in ("tst_smoke", "tst_theme"):
         objects = [
-            "CMakeFiles/tst_smoke.dir/tst_smoke_autogen/mocs_compilation.cpp.o",
-            "CMakeFiles/tst_smoke.dir/tst_smoke.cpp.o",
+            "CMakeFiles/" + name + ".dir/" + name + "_autogen/mocs_compilation.cpp.o",
+            "CMakeFiles/" + name + ".dir/" + name + ".cpp.o",
         ]
         libs = [
             "../src/app/libcimplenote_window.a",
@@ -198,7 +236,7 @@ def link_body(name, qt):
             "/usr/lib/x86_64-linux-gnu/libOpenGL.so",
             qlib + "/libQt6Core.so.6.12.1",
         ]
-        output = "tst_smoke"
+        output = name
     else:
         raise KeyError(name)
     return [
@@ -225,6 +263,7 @@ ARCHIVE_BODIES = [
         "libcimplenote_window.a",
         "CMakeFiles/cimplenote_window.dir/cimplenote_window_autogen/mocs_compilation.cpp.o",
         "CMakeFiles/cimplenote_window.dir/MainWindow.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/Theme.cpp.o",
     ],
     ["libcimplenote_window.a"],
 ]
@@ -236,6 +275,7 @@ LINK_FILES = [
     ("cimplenote_window", "src/app/CMakeFiles/cimplenote_window.dir/link.txt"),
     ("CimpleNote", "src/app/CMakeFiles/CimpleNote.dir/link.txt"),
     ("tst_smoke", "tests/CMakeFiles/tst_smoke.dir/link.txt"),
+    ("tst_theme", "tests/CMakeFiles/tst_theme.dir/link.txt"),
 ]
 
 CC1_SANITIZE = (
