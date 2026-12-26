@@ -88,6 +88,14 @@ def clang_path():
 
 QT = "/opt/qt/6.12.1/gcc_64"
 
+APP_TUS = (
+    "src/app/MainWindow.cpp",
+    "src/app/main.cpp",
+    "tests/tst_smoke.cpp",
+)
+
+APP_PIN_BODY = "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n"
+
 
 def good_tokens(tu, source, binary):
     return checker.compile_argv(tu, source, binary, QT)
@@ -507,25 +515,68 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cimplenote-flag-mutants-") as directory:
         prepare_tree(directory)
         workspace = directory
+        app_only_pins, _ = write_expected_dir(
+            os.path.join(directory, "app-only-expected"),
+            {
+                "app.txt": (
+                    "src/app/MainWindow.cpp\n"
+                    "src/app/main.cpp\n"
+                    "tests/tst_smoke.cpp\n"
+                )
+            },
+        )
+
+        def pins_for(explicit):
+            return app_only_pins if explicit is None else explicit
 
         structural = []
 
         def remember(name, path, expected, must_fail, expected_dir=None):
             structural.append((name, path, expected, must_fail, expected_dir))
 
-        tus, pin_errors = checker.load_expected_translation_units(checker.default_expected_dir())
-        if pin_errors or tus != [
+        expected_dir = checker.default_expected_dir()
+        tus, pin_errors = checker.load_expected_translation_units(expected_dir)
+        expected_union = [
             "src/app/MainWindow.cpp",
             "src/app/Theme.cpp",
             "src/app/main.cpp",
+            "src/core/Document.cpp",
+            "src/storage/FileLoader.cpp",
+            "src/storage/SafeWrite.cpp",
+            "tests/tst_core.cpp",
+            "tests/tst_perf_editor.cpp",
+            "tests/tst_perf_startup.cpp",
             "tests/tst_smoke.cpp",
+            "tests/tst_storage.cpp",
             "tests/tst_theme.cpp",
-        ]:
+        ]
+        missing_app = [path for path in APP_TUS if path not in tus]
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        missing_files = [
+            path
+            for path in tus
+            if not os.path.isfile(os.path.join(repo_root, path.replace("/", os.sep)))
+        ]
+        if pin_errors or tus != expected_union or missing_app or missing_files:
             failures.append(
-                "default expected TU union\n  " + repr(tus) + " " + repr(pin_errors)
+                "default expected TU union\n  "
+                + repr(tus)
+                + " "
+                + repr(pin_errors)
+                + " missing_app="
+                + repr(missing_app)
+                + " missing_files="
+                + repr(missing_files)
             )
         else:
             print("CONTROL expected-tu-union | " + repr(tus), flush=True)
+            print(
+                "CONTROL expected-tu-paths-exist | "
+                + expected_dir
+                + " | "
+                + str(len(tus)),
+                flush=True,
+            )
 
         missing_db = os.path.join(directory, "missing.json")
         remember("missing-database", missing_db, ["FAIL missing compile database " + missing_db], True)
@@ -680,7 +731,9 @@ def main():
 
         for item in structural:
             name, path, expected, must_fail, expected_dir = unpack_case(item)
-            code, actual, stderr = run_checker(path, workspace, expected_dir=expected_dir)
+            code, actual, stderr = run_checker(
+                path, workspace, expected_dir=pins_for(expected_dir)
+            )
             if stderr or code == 0 or actual != expected:
                 failures.append(name + "\n  " + repr(actual) + " code " + str(code) + " " + stderr)
             else:
@@ -1174,7 +1227,7 @@ def main():
             if expected_dir is None:
                 expected_dir = app_only_pins
             code, actual, stderr = run_checker(
-                path, workspace, expected_dir=expected_dir
+                path, workspace, expected_dir=pins_for(expected_dir)
             )
             if stderr or actual != expected or (must_fail and code == 0) or ((not must_fail) and code != 0):
                 failures.append(name + "\n  expected " + repr(expected) + "\n  actual   " + repr(actual) + " code " + str(code) + " " + stderr)
@@ -1203,7 +1256,7 @@ def main():
                 if expected_dir is None:
                     expected_dir = app_only_pins
                 code, actual, stderr = run_checker(
-                    path, workspace, env, expected_dir=expected_dir
+                    path, workspace, env, expected_dir=pins_for(expected_dir)
                 )
                 if must_fail and code != 0:
                     still += 1
@@ -1228,17 +1281,17 @@ def main():
 
     if args.compile_commands:
         code, actual, stderr = run_checker(args.compile_commands, args.workspace)
-        real_tus, real_errors = checker.load_expected_translation_units(
+        real_tus, real_pin_errors = checker.load_expected_translation_units(
             checker.default_expected_dir()
         )
         expected = []
-        if real_errors:
-            expected.extend(real_errors)
+        if real_pin_errors:
+            expected = list(real_pin_errors)
         else:
             for path in real_tus:
                 expected.extend(_gate_rows(path, []))
-        for link_name, _relative in checker.LINK_FILES:
-            expected.append("PASS link " + link_name + " allowlist")
+            for link_name, _relative in checker.LINK_FILES:
+                expected.append("PASS link " + link_name + " allowlist")
         if code != 0 or actual != expected or stderr:
             failures.append("real compile database\n  " + repr(actual) + " code " + str(code) + " " + stderr)
         else:

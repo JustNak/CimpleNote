@@ -1,0 +1,23 @@
+{
+  "format": "cimplenote-perf-baseline-v1",
+  "host": "Linux",
+  "build_type": "Release",
+  "sanitizers": false,
+  "sha": "4b157ae300e6d6013c71f194487331e55983ee09",
+  "gates": {
+    "cold_startup_ms": 150,
+    "keystroke_p99_ms": 8,
+    "open_10mb_ms": 300,
+    "open_50mb_ms": 2000
+  },
+  "metrics": [
+    {"name": "tst_perf_startup", "metric": "cold_startup", "value": 14.069, "unit": "ms"},
+    {"name": "tst_perf_startup", "metric": "peak_rss", "value": 28520.000, "unit": "kb"},
+    {"name": "tst_perf_editor", "metric": "keystroke_p99", "value": 0.321, "unit": "ms"},
+    {"name": "tst_perf_editor", "metric": "open_1mb", "value": 12.758, "unit": "ms"},
+    {"name": "tst_perf_editor", "metric": "open_10mb", "value": 59.562, "unit": "ms"},
+    {"name": "tst_perf_editor", "metric": "open_50mb", "value": 343.864, "unit": "ms"},
+    {"name": "tst_perf_editor", "metric": "scroll_step", "value": 0.236, "unit": "ms"},
+    {"name": "tst_perf_editor", "metric": "peak_rss", "value": 334756.000, "unit": "kb"}
+  ]
+}

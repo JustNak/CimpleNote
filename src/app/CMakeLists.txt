@@ -104,7 +104,8 @@ add_library(cimplenote_window STATIC
     MainWindow.cpp
     MainWindow.h
     Theme.cpp
-    Theme.h)
+    Theme.h
+    "${CMAKE_SOURCE_DIR}/src/core/Document.h")
 target_include_directories(cimplenote_window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(cimplenote_window PUBLIC Qt6::Widgets)
 cimplenote_configure_target(cimplenote_window)

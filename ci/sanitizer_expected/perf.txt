@@ -1,0 +1,2 @@
+tests/tst_perf_editor.cpp
+tests/tst_perf_startup.cpp
