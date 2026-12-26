@@ -589,6 +589,94 @@ void testCheckerR1()
     CHECK(colsRound.tableHeaderCols() == 7);
     CHECK(colsRound.tableCandidate());
     CHECK(colsRound.toInt() >= 0);
+
+    const std::string quotedUnpiped =
+        "<blockquote>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+        "<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n</blockquote>\n";
+    const std::string quotedPiped =
+        "<blockquote>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+        "<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n</blockquote>\n";
+    CHECK_HTML("> a | b\n> --- | ---\n> 1 | 2", quotedUnpiped);
+    CHECK_HTML("> | a | b |\n> | --- | --- |\n> | 1 | 2 |", quotedPiped);
+    CHECK_HTML("> foo\n> ---", "<blockquote>\n<h2>foo</h2>\n</blockquote>\n");
+    CHECK(MarkdownEngine::renderHtml("> a | b\n--- | ---").find("<table>") == std::string::npos);
+    {
+        const ScanResult qh = MarkdownEngine::scanLine("> a | b", BlockState::none());
+        CHECK(hasKind(qh.spans, SpanKind::Quote));
+        CHECK(hasKind(qh.spans, SpanKind::Table));
+        CHECK(qh.outState.tableCandidate());
+        CHECK(qh.outState.quoteDepth() == 1);
+        const ScanResult qd = MarkdownEngine::scanLine("> --- | ---", qh.outState);
+        CHECK(hasKind(qd.spans, SpanKind::Table));
+        CHECK(qd.outState.inTable());
+        const ScanResult qb = MarkdownEngine::scanLine("> 1 | 2", qd.outState);
+        CHECK(hasKind(qb.spans, SpanKind::Table));
+        const ScanResult cross = MarkdownEngine::scanLine("--- | ---", qh.outState);
+        CHECK(!hasKind(cross.spans, SpanKind::Table));
+        CHECK(!cross.outState.inTable());
+        const ScanResult qf = MarkdownEngine::scanLine("> foo", BlockState::none());
+        CHECK(qf.outState.setextCandidate());
+        const ScanResult qs = MarkdownEngine::scanLine("> ---", qf.outState);
+        CHECK(hasKind(qs.spans, SpanKind::Heading));
+        const ScanResult qcross = MarkdownEngine::scanLine("---", qf.outState);
+        CHECK(!hasKind(qcross.spans, SpanKind::Heading));
+    }
+
+    auto quoteInsideTable = [](const std::string& html) {
+        std::size_t t = 0;
+        while ((t = html.find("<table>", t)) != std::string::npos) {
+            std::size_t end = html.find("</table>", t);
+            if (end == std::string::npos) {
+                end = html.size();
+            }
+            const std::string slice = html.substr(t, end - t);
+            if (slice.find("<blockquote") != std::string::npos
+                || slice.find("</blockquote") != std::string::npos) {
+                return true;
+            }
+            t = end + 1;
+        }
+        return false;
+    };
+    CHECK(!quoteInsideTable(MarkdownEngine::renderHtml("> a | b\n> --- | ---\n> 1 | 2")));
+    CHECK(!quoteInsideTable(MarkdownEngine::renderHtml("a | b\n--- | ---\n> 1 | 2")));
+    CHECK(!quoteInsideTable(MarkdownEngine::renderHtml("> a | b\n--- | ---\n1 | 2")));
+    CHECK(!quoteInsideTable(MarkdownEngine::renderHtml("> a | b\n> --- | ---\n1 | 2")));
+    CHECK_HTML("a | b\n--- | ---\n> 1 | 2",
+               "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+               "<tbody>\n</tbody>\n</table>\n<blockquote>\n<p>1 | 2</p>\n</blockquote>\n");
+    {
+        const ScanResult hdr = MarkdownEngine::scanLine("a | b", BlockState::none());
+        const ScanResult delim = MarkdownEngine::scanLine("--- | ---", hdr.outState);
+        CHECK(delim.outState.inTable());
+        const ScanResult quotedBody = MarkdownEngine::scanLine("> 1 | 2", delim.outState);
+        CHECK(!quotedBody.outState.inTable());
+        CHECK(quotedBody.outState.quoteDepth() == 1);
+    }
+
+    const std::string atxInTable =
+        "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+        "<tbody>\n<tr>\n<td># h</td>\n<td>x</td>\n</tr>\n"
+        "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</tbody>\n</table>\n";
+    CHECK_HTML("a | b\n--- | ---\n# h | x\nc | d", atxInTable);
+    CHECK_HTML("a | b\n--- | ---\n``` | x",
+               "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n"
+               "<tbody>\n<tr>\n<td>```</td>\n<td>x</td>\n</tr>\n</tbody>\n</table>\n");
+    {
+        const ScanResult hdr = MarkdownEngine::scanLine("a | b", BlockState::none());
+        const ScanResult delim = MarkdownEngine::scanLine("--- | ---", hdr.outState);
+        CHECK(delim.outState.inTable());
+        const ScanResult atx = MarkdownEngine::scanLine("# h | x", delim.outState);
+        CHECK(hasKind(atx.spans, SpanKind::Table));
+        CHECK(!hasKind(atx.spans, SpanKind::Heading));
+        CHECK(atx.outState.inTable());
+        const ScanResult body = MarkdownEngine::scanLine("c | d", atx.outState);
+        CHECK(hasKind(body.spans, SpanKind::Table));
+        const ScanResult fence = MarkdownEngine::scanLine("``` | x", delim.outState);
+        CHECK(hasKind(fence.spans, SpanKind::Table));
+        CHECK(!hasKind(fence.spans, SpanKind::CodeBlock));
+        CHECK(fence.outState.inTable());
+    }
 }
 
 } // namespace

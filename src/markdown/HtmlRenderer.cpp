@@ -193,6 +193,16 @@ int quoteCount(const std::vector<Frame>& st)
     return n;
 }
 
+std::string_view peekSameQuoteRest(std::string_view next, int quotes) noexcept
+{
+    int nextQuotes = 0;
+    const std::size_t idx = consumeQuotes(next, 0, 15, nextQuotes);
+    if (nextQuotes != quotes) {
+        return {};
+    }
+    return next.substr(idx);
+}
+
 void syncQuotes(std::string& out, std::vector<Frame>& st, int depth)
 {
     int have = quoteCount(st);
@@ -411,7 +421,12 @@ std::string HtmlRenderer::render(std::string_view doc)
             continue;
         }
 
+        if (quoteCount(st) != qdepth) {
+            finishTable();
+        }
         syncQuotes(out, st, qdepth);
+
+        const std::string_view nextRest = peekSameQuoteRest(next, qdepth);
 
         const char lead = restI < rest.size() ? rest[restI] : '\0';
         const bool maybeLeaf = lead == '#' || lead == '`' || lead == '~' || lead == '-' || lead == '*'
@@ -434,7 +449,7 @@ std::string HtmlRenderer::render(std::string_view doc)
 
         if (!maybeLeaf) {
             int setextLevel = 0;
-            if (isSetextUnderline(next, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
+            if (isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
                 closePara(out, st);
                 finishTable();
                 out += "<h";
@@ -447,9 +462,9 @@ std::string HtmlRenderer::render(std::string_view doc)
                 ++li;
                 continue;
             }
-            if (std::memchr(rest.data(), '|', rest.size()) != nullptr && isTableDelimiterRow(next)) {
+            if (std::memchr(rest.data(), '|', rest.size()) != nullptr && isTableDelimiterRow(nextRest)) {
                 const int headerCells = countTableCells(rest);
-                if (headerCells >= 1 && headerCells == countTableCells(next)) {
+                if (headerCells >= 1 && headerCells == countTableCells(nextRest)) {
                     closePara(out, st);
                     finishTable();
                     closeListsTo(out, st, 0);
@@ -528,7 +543,7 @@ std::string HtmlRenderer::render(std::string_view doc)
         }
 
         int setextLevel = 0;
-        if (isSetextUnderline(next, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
+        if (isSetextUnderline(nextRest, setextLevel) && indent < 4 && !lineIsBlank(rest)) {
             closePara(out, st);
             finishTable();
             out += "<h";
@@ -654,9 +669,9 @@ std::string HtmlRenderer::render(std::string_view doc)
             continue;
         }
 
-        if (rest.find('|') != std::string_view::npos && isTableDelimiterRow(next)) {
+        if (rest.find('|') != std::string_view::npos && isTableDelimiterRow(nextRest)) {
             const int headerCells = countTableCells(rest);
-            if (headerCells >= 1 && headerCells == countTableCells(next)) {
+            if (headerCells >= 1 && headerCells == countTableCells(nextRest)) {
                 closePara(out, st);
                 finishTable();
                 closeListsTo(out, st, 0);
