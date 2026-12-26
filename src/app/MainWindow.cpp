@@ -189,14 +189,8 @@ protected:
 class FloatingPanel : public QWidget
 {
 public:
-    enum class Fill {
-        Sidebar,
-        Surface
-    };
-
-    FloatingPanel(Fill fill, const QString &name, QWidget *parent)
+    FloatingPanel(const QString &name, QWidget *parent)
         : QWidget(parent)
-        , m_fill(fill)
     {
         setObjectName(name);
         setAutoFillBackground(false);
@@ -212,8 +206,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.fillRect(rect(), Theme::frameBg(palette()));
         painter.setPen(Qt::NoPen);
-        painter.setBrush(m_fill == Fill::Sidebar ? Theme::sidebarBg(palette())
-                                                 : Theme::surfaceBg(palette()));
+        painter.setBrush(Theme::surfaceBg(palette()));
         painter.drawRoundedRect(QRectF(rect()), 10.0, 10.0);
     }
 
@@ -241,8 +234,26 @@ protected:
     }
 
 private:
-    Fill m_fill;
     PanelClip *m_clip = nullptr;
+};
+
+class SidebarPane : public QWidget
+{
+public:
+    explicit SidebarPane(QWidget *parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("sidebar"));
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::frameBg(palette()));
+    }
 };
 
 class DragRegion : public QWidget
@@ -377,7 +388,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(palette().color(QPalette::Light));
+        painter.setBrush(Theme::sidebarRowBg(palette()));
         painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 1.0, -2.0, -1.0), 6.0, 6.0);
     }
 
@@ -722,9 +733,11 @@ void MainWindow::setupShell()
     contentRow->setContentsMargins(8, 4, 8, 8);
     contentRow->setSpacing(8);
 
-    m_sidebar = new FloatingPanel(FloatingPanel::Fill::Sidebar, QStringLiteral("sidebar"), content);
+    m_sidebar = new SidebarPane(content);
     m_sidebar->setFixedWidth(220);
     m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    m_sidebar->setAutoFillBackground(false);
+    m_sidebar->setAttribute(Qt::WA_StyledBackground, false);
     m_sidebar->setVisible(false);
     auto *sidebarLayout = new QVBoxLayout(m_sidebar);
     sidebarLayout->setContentsMargins(8, 12, 8, 12);
@@ -742,6 +755,8 @@ void MainWindow::setupShell()
     m_sidebarList->setIconSize(QSize(16, 16));
     m_sidebarList->setSpacing(2);
     m_sidebarList->setFocusPolicy(Qt::NoFocus);
+    m_sidebarList->setAutoFillBackground(false);
+    m_sidebarList->viewport()->setAutoFillBackground(false);
     sidebarLayout->addWidget(m_sidebarList, 1);
     connect(m_sidebarList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item == nullptr || m_tabBar == nullptr) {
@@ -756,9 +771,7 @@ void MainWindow::setupShell()
         m_tabBar->setCurrentIndex(listRow);
     });
 
-    m_editorSurface = new FloatingPanel(FloatingPanel::Fill::Surface,
-                                        QStringLiteral("editorSurface"),
-                                        content);
+    m_editorSurface = new FloatingPanel(QStringLiteral("editorSurface"), content);
     m_editorSurface->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     auto *surfaceLayout = new QVBoxLayout(m_editorSurface);
     surfaceLayout->setContentsMargins(1, 1, 1, 1);

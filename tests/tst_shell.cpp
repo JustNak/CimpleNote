@@ -289,7 +289,8 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
     const QPalette palette = Theme::paletteFor(scheme);
     const QColor frame = Theme::frameBg(palette);
     const QColor surfaceFill = Theme::surfaceBg(palette);
-    const QColor alternate = Theme::sidebarBg(palette);
+    const QColor rowFill = Theme::sidebarRowBg(palette);
+    const QColor hairline = Theme::surfaceBorder(palette);
     auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
     auto *drag = window.findChild<QWidget *>(QStringLiteral("dragRegion"));
     auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
@@ -333,23 +334,62 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
     QVERIFY2(colorNear(belowSurface, frame, 8),
              qPrintable(QStringLiteral("frame below editorSurface %1 want %2")
                             .arg(belowSurface.name(), frame.name())));
+    {
+        const QImage image = window.grab().toImage();
+        QVERIFY2(!image.isNull(), "FAIL grab for editorSurface hairline");
+        const qreal dpr = image.devicePixelRatio();
+        bool foundHairline = false;
+        QColor cardEdge;
+        for (int y = 16; y < surface->height() - 16 && !foundHairline; ++y) {
+            for (int x = 0; x <= 1; ++x) {
+                const QPoint mapped = surface->mapTo(&window, QPoint(x, y));
+                const int px = qBound(0, qRound(static_cast<qreal>(mapped.x()) * dpr), image.width() - 1);
+                const int py = qBound(0, qRound(static_cast<qreal>(mapped.y()) * dpr), image.height() - 1);
+                cardEdge = image.pixelColor(px, py);
+                if (colorNear(cardEdge, hairline, 12)) {
+                    foundHairline = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(foundHairline,
+                 qPrintable(QStringLiteral("editorSurface missing Midlight hairline, last %1 want %2")
+                                .arg(cardEdge.name(), hairline.name())));
+    }
     assertNoTitleRowDivider(window, scheme);
     assertActiveTabPill(window, scheme);
 
     if (!sidebar->isVisible()) {
         return;
     }
-    const QColor sidebarPx = sampleWindowPixel(window, sidebar, QPoint(4, qMax(8, sidebar->height() / 2)));
+    const int sideMidY = qMax(12, sidebar->height() / 2);
+    const QColor sidebarPx = sampleWindowPixel(window, sidebar, QPoint(4, sideMidY));
     qInfo().noquote() << (dark ? "dark" : "light") << "sidebar" << sidebarPx.name() << "luma"
                       << qGray(sidebarPx.rgb());
-    QVERIFY2(colorNear(sidebarPx, alternate, 8),
-             qPrintable(QStringLiteral("sidebar pixel %1 want %2").arg(sidebarPx.name(), alternate.name())));
+    QVERIFY2(colorNear(sidebarPx, frame, 8),
+             qPrintable(QStringLiteral("sidebar interior %1 want frame %2")
+                            .arg(sidebarPx.name(), frame.name())));
     if (dark) {
         QVERIFY2(qGray(sidebarPx.rgb()) < 48, "FAIL sidebar stayed light after Dark apply");
-    } else {
-        QVERIFY2(qGray(sidebarPx.rgb()) > 220, "FAIL sidebar stayed dark after Light apply");
     }
-    const int sideMidY = qMax(12, sidebar->height() / 2);
+    const QColor leftEdge = sampleWindowPixel(window, sidebar, QPoint(0, sideMidY));
+    const QColor rightEdge = sampleWindowPixel(window, sidebar, QPoint(sidebar->width() - 1, sideMidY));
+    const QColor topEdge = sampleWindowPixel(window, sidebar, QPoint(110, 0));
+    const QColor bottomEdge = sampleWindowPixel(window, sidebar, QPoint(110, sidebar->height() - 1));
+    QVERIFY2(!colorNear(leftEdge, hairline, 8),
+             qPrintable(QStringLiteral("sidebar left edge is hairline %1").arg(leftEdge.name())));
+    QVERIFY2(!colorNear(rightEdge, hairline, 8),
+             qPrintable(QStringLiteral("sidebar right edge is hairline %1").arg(rightEdge.name())));
+    QVERIFY2(!colorNear(topEdge, hairline, 8),
+             qPrintable(QStringLiteral("sidebar top edge is hairline %1").arg(topEdge.name())));
+    QVERIFY2(!colorNear(bottomEdge, hairline, 8),
+             qPrintable(QStringLiteral("sidebar bottom edge is hairline %1").arg(bottomEdge.name())));
+    QVERIFY2(colorNear(leftEdge, frame, 8),
+             qPrintable(QStringLiteral("sidebar left edge %1 want frame %2")
+                            .arg(leftEdge.name(), frame.name())));
+    QVERIFY2(colorNear(rightEdge, frame, 8),
+             qPrintable(QStringLiteral("sidebar right edge %1 want frame %2")
+                            .arg(rightEdge.name(), frame.name())));
     const QColor leftOfSidebar = sampleWindowPixel(window, sidebar, QPoint(-2, sideMidY));
     const QColor aboveSidebar = sampleWindowPixel(window, sidebar, QPoint(110, -2));
     const QColor gutter = sampleWindowPixel(window, sidebar, QPoint(sidebar->width() + 4, sideMidY));
@@ -361,6 +401,54 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                             .arg(aboveSidebar.name(), frame.name())));
     QVERIFY2(colorNear(gutter, frame, 8),
              qPrintable(QStringLiteral("frame gutter %1 want %2").arg(gutter.name(), frame.name())));
+
+    auto *list = window.findChild<QListWidget *>(QStringLiteral("sidebarTabList"));
+    QVERIFY(list != nullptr);
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            return list->currentItem() != nullptr
+                && list->visualItemRect(list->currentItem()).isValid();
+        },
+        1000));
+    QVERIFY(list->currentItem() != nullptr);
+    {
+        const QImage image = window.grab().toImage();
+        QVERIFY2(!image.isNull(), "FAIL grab for selected sidebar row");
+        const qreal dpr = image.devicePixelRatio();
+        const QPoint origin = list->viewport()->mapTo(&window, QPoint(0, 0));
+        int hits = 0;
+        QColor sample;
+        const int xMax = list->viewport()->width();
+        const int yMax = list->viewport()->height();
+        for (int y = 0; y < yMax; ++y) {
+            for (int x = 0; x < xMax; x += 2) {
+                const int px = qBound(0, qRound(static_cast<qreal>(origin.x() + x) * dpr), image.width() - 1);
+                const int py = qBound(0, qRound(static_cast<qreal>(origin.y() + y) * dpr), image.height() - 1);
+                sample = image.pixelColor(px, py);
+                if (colorNear(sample, rowFill, 8)) {
+                    ++hits;
+                }
+            }
+        }
+        QVERIFY2(hits > 40,
+                 qPrintable(QStringLiteral("selected sidebar row AlternateBase hits=%1 last=%2 want %3")
+                                .arg(hits)
+                                .arg(sample.name(), rowFill.name())));
+    }
+
+    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
+    QVERIFY(hoverRow != nullptr);
+    QTest::mouseMove(hoverRow, hoverRow->rect().center());
+    QCoreApplication::processEvents();
+    const QImage hoverGrab = hoverRow->grab().toImage();
+    QVERIFY2(!hoverGrab.isNull(), "FAIL sidebar hover row grab");
+    const qreal hoverDpr = hoverGrab.devicePixelRatio();
+    const int hx = qBound(0, qRound(static_cast<qreal>(hoverRow->width() / 2) * hoverDpr), hoverGrab.width() - 1);
+    const int hy = qBound(0, qRound(static_cast<qreal>(hoverRow->height() / 2) * hoverDpr), hoverGrab.height() - 1);
+    const QColor hoverPx = hoverGrab.pixelColor(hx, hy);
+    QVERIFY2(colorNear(hoverPx, rowFill, 8),
+             qPrintable(QStringLiteral("hovered sidebar row %1 want AlternateBase %2")
+                            .arg(hoverPx.name(), rowFill.name())));
 }
 
 } // namespace
@@ -1439,6 +1527,43 @@ void ShellTest::hidpiTabGlyphNotCropped()
     QCoreApplication::processEvents();
     QCOMPARE(hovered->markerState(), QStringLiteral("x-on-mid"));
     assertFullX(hovered, QStringLiteral("tst_shell_hidpi_hover_x.png"), "hovered tab x");
+    const QImage hoverImage = hovered->grab().toImage();
+    QVERIFY2(!hoverImage.isNull(), "FAIL hovered HiDPI grab");
+    const QColor stroke = hovered->palette().color(QPalette::Active, QPalette::ButtonText);
+    const QColor fill = hovered->palette().color(QPalette::Light);
+    auto countStroke = [&](int x0, int y0, int x1, int y1) {
+        int n = 0;
+        const int xMax = qMin(x1, hoverImage.width());
+        const int yMax = qMin(y1, hoverImage.height());
+        for (int y = qMax(0, y0); y < yMax; ++y) {
+            for (int x = qMax(0, x0); x < xMax; ++x) {
+                const QColor pixel = hoverImage.pixelColor(x, y);
+                if (pixel.alpha() <= 40) {
+                    continue;
+                }
+                if (colorDist2(pixel, fill) <= colorDist2(pixel, stroke)) {
+                    continue;
+                }
+                ++n;
+            }
+        }
+        return n;
+    };
+    const int origin = qRound(2.0 * dpr);
+    const int size = qRound(12.0 * dpr);
+    const int mid = origin + size / 2;
+    const int end = origin + size;
+    const int tl = countStroke(origin, origin, mid, mid);
+    const int tr = countStroke(mid, origin, end, mid);
+    const int bl = countStroke(origin, mid, mid, end);
+    const int br = countStroke(mid, mid, end, end);
+    qInfo().noquote() << "hovered tab x stroke quads" << tl << tr << bl << br;
+    QVERIFY2(tl > 8 && tr > 8 && bl > 8 && br > 8,
+             qPrintable(QStringLiteral("hovered glyph stroke cropped tl=%1 tr=%2 bl=%3 br=%4")
+                            .arg(tl)
+                            .arg(tr)
+                            .arg(bl)
+                            .arg(br)));
 }
 
 QTEST_MAIN(ShellTest)

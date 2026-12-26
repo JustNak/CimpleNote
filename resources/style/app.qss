@@ -84,6 +84,8 @@ QListWidget#sidebarTabList {
     outline: none;
     color: palette(text);
     font-size: 12px;
+    selection-background-color: palette(alternate-base);
+    selection-color: palette(text);
 }
 
 QListWidget#sidebarTabList::item {
@@ -94,13 +96,12 @@ QListWidget#sidebarTabList::item {
     color: palette(text);
 }
 
-QListWidget#sidebarTabList::item:selected {
-    background: palette(light);
-    color: palette(text);
-}
-
+QListWidget#sidebarTabList::item:selected,
+QListWidget#sidebarTabList::item:selected:active,
+QListWidget#sidebarTabList::item:selected:!active,
 QListWidget#sidebarTabList::item:hover {
-    background: palette(light);
+    background: palette(alternate-base);
+    color: palette(text);
 }
 
 QWidget#sidebarDivider {

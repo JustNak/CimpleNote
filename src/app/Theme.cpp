@@ -119,7 +119,7 @@ QColor Theme::frameBg(const QPalette &palette)
     return window.lightness() <= base.lightness() ? window : base;
 }
 
-QColor Theme::sidebarBg(const QPalette &palette)
+QColor Theme::sidebarRowBg(const QPalette &palette)
 {
     return palette.color(QPalette::AlternateBase);
 }
