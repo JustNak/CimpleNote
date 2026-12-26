@@ -105,9 +105,28 @@ add_library(cimplenote_window STATIC
     MainWindow.h
     Theme.cpp
     Theme.h
+    Icons.cpp
+    Icons.h
+    TabButton.cpp
+    TabButton.h
     "${CMAKE_SOURCE_DIR}/src/core/Document.h")
 target_include_directories(cimplenote_window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(cimplenote_window PUBLIC Qt6::Widgets)
+target_link_libraries(cimplenote_window PUBLIC Qt6::Widgets PRIVATE Qt6::Svg)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/menu.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/menu.svg")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/plus.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/plus.svg")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/x.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/x.svg")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/style/app.qss" PROPERTIES QT_RESOURCE_ALIAS "style/app.qss")
+qt_add_resources(cimplenote_window cimplenote_resources
+    PREFIX "/"
+    FILES
+        "${CMAKE_SOURCE_DIR}/resources/icons/menu.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/plus.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/x.svg"
+        "${CMAKE_SOURCE_DIR}/resources/style/app.qss")
 cimplenote_configure_target(cimplenote_window)
 
 qt_add_executable(CimpleNote main.cpp)

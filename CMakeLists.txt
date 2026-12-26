@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Core Gui Widgets Test)
+find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Core Gui Widgets Svg Test)
 
 qt_standard_project_setup()
 

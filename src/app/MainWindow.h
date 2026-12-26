@@ -1,11 +1,24 @@
 #ifndef CIMPLENOTE_MAINWINDOW_H
 #define CIMPLENOTE_MAINWINDOW_H
 
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 
 class Document;
+class QAction;
+class QCloseEvent;
+class QEvent;
+class QHBoxLayout;
+class QResizeEvent;
+class QMenu;
+class QMouseEvent;
 class QPlainTextEdit;
+class QStackedWidget;
+class QTabBar;
+class QToolButton;
+class QWidget;
+class TabButton;
 
 class MainWindow : public QMainWindow
 {
@@ -19,15 +32,80 @@ public:
     bool highlightingEnabled() const;
     QString documentPath() const;
 
+protected:
+    void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    enum class LinuxDesktop {
+        Kde,
+        Gnome,
+        Tiler
+    };
+
+    struct TabSession {
+        QPlainTextEdit *editor = nullptr;
+        Document *document = nullptr;
+        TabButton *button = nullptr;
+    };
+
+    void setupWindowChrome();
+    void setupShell();
+    void setupActions();
+    void setupLinuxControls(QHBoxLayout *row);
+    void applyIcons();
+    void applyTitleRowInsets();
+    void updateResizeFrame();
+    void newTab();
     void openFile();
     void saveFile();
     void saveFileAs();
-    void applyEditorPolicy();
-    QByteArray editorBytes() const;
+    void closeCurrentTab();
+    void nextTab();
+    void previousTab();
+    void onTabMoved(int from, int to);
+    void onCurrentTabChanged(int index);
+    void onEditorTextChanged();
+    void onModificationChanged();
+    void closeTabAt(int index, bool promptIfModified);
+    bool promptToSaveTab(int index);
+    void attachTabButton(int index);
+    void applyEditorPolicy(int index);
+    void updateTabTitle(int index);
+    void updateWindowTitle();
+    void updateSaveEnabled();
+    void syncEditorName();
+    QString chooseFile(bool save);
+    QPlainTextEdit *createEditor();
+    QPlainTextEdit *currentEditor() const;
+    Document *currentDocument() const;
+    int currentIndex() const;
+    int indexOfPath(const QString &path) const;
+    int indexOfEditor(const QPlainTextEdit *editor) const;
+    QByteArray editorBytes(int index) const;
+    QString noteTitle(int index) const;
+    bool tabIsEmptyUntitled(int index) const;
+    LinuxDesktop detectLinuxDesktop() const;
 
-    QPlainTextEdit *m_editor;
-    Document *m_document;
+    QWidget *m_shell = nullptr;
+    QWidget *m_titleRow = nullptr;
+    QWidget *m_dragRegion = nullptr;
+    QWidget *m_resizeFrame = nullptr;
+    QTabBar *m_tabBar = nullptr;
+    QStackedWidget *m_editorStack = nullptr;
+    QToolButton *m_menuButton = nullptr;
+    QToolButton *m_newTabButton = nullptr;
+    QMenu *m_menu = nullptr;
+    QAction *m_newTabAction = nullptr;
+    QAction *m_openAction = nullptr;
+    QAction *m_saveAction = nullptr;
+    QAction *m_saveAsAction = nullptr;
+    QAction *m_closeTabAction = nullptr;
+    QAction *m_quitAction = nullptr;
+    QList<TabSession> m_tabs;
+    LinuxDesktop m_linuxDesktop = LinuxDesktop::Kde;
+    bool m_linuxIntegrated = false;
 };
 
 #endif

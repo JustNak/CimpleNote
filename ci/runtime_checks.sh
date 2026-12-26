@@ -257,8 +257,8 @@ check_smoke_line() {
     echo "FAIL --smoke exit status ${status}"
     failed=1
   fi
-  if [ "${output}" != "CimpleNote smoke: shown title=CimpleNote" ]; then
-    echo "FAIL --smoke output [${output}] expected [CimpleNote smoke: shown title=CimpleNote]"
+  if [ "${output}" != "CimpleNote smoke: shown title=Untitled - CimpleNote" ]; then
+    echo "FAIL --smoke output [${output}] expected [CimpleNote smoke: shown title=Untitled - CimpleNote]"
     failed=1
   fi
   return "${failed}"

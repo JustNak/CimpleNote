@@ -1,3 +1,6 @@
+src/app/Icons.cpp
 src/app/MainWindow.cpp
+src/app/TabButton.cpp
 src/app/main.cpp
+tests/tst_shell.cpp
 tests/tst_smoke.cpp

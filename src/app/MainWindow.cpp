@@ -1,134 +1,747 @@
 #include "MainWindow.h"
 
+#include "Icons.h"
+#include "TabButton.h"
 #include "../core/Document.h"
 #include "../storage/FileLoader.h"
 #include "../storage/SafeWrite.h"
 
+#include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QColor>
+#include <QCursor>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFont>
+#include <QFontDatabase>
+#include <QHBoxLayout>
 #include <QKeySequence>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
+#include <QRegion>
+#include <QResizeEvent>
 #include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QTextDocument>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QWindow>
+
+namespace {
+
+int titleRowHeight()
+{
+#ifdef Q_OS_MACOS
+    return 28;
+#else
+    return 32;
+#endif
+}
+
+QString untitledTitle()
+{
+    return QStringLiteral("Untitled");
+}
+
+QString windowTitleFor(const QString &noteTitle)
+{
+    return noteTitle + QStringLiteral(" - CimpleNote");
+}
+
+QString firstNonEmptyLine(const QString &text)
+{
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) {
+            return trimmed;
+        }
+    }
+    return untitledTitle();
+}
+
+class TitleRow : public QWidget
+{
+public:
+    explicit TitleRow(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("titleRow"));
+        setFixedHeight(titleRowHeight());
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAutoFillBackground(true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QWidget::paintEvent(event);
+        QPainter painter(this);
+        const QColor mid = palette().color(QPalette::Mid);
+        painter.fillRect(0, height() - 1, width(), 1, mid);
+    }
+};
+
+class DragRegion : public QWidget
+{
+public:
+    explicit DragRegion(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("dragRegion"));
+        setMinimumWidth(48);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setAttribute(Qt::WA_Hover, true);
+    }
+
+    void setTiler(bool tiler)
+    {
+        m_tiler = tiler;
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            if (QWindow *handle = window()->windowHandle()) {
+                handle->startSystemMove();
+            }
+            event->accept();
+            return;
+        }
+        event->ignore();
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton || m_tiler) {
+            event->ignore();
+            return;
+        }
+        if (window()->isMaximized()) {
+            window()->showNormal();
+        } else {
+            window()->showMaximized();
+        }
+        event->accept();
+    }
+
+private:
+    bool m_tiler = false;
+};
+
+class NoteTabBar : public QTabBar
+{
+public:
+    explicit NoteTabBar(QWidget *parent = nullptr)
+        : QTabBar(parent)
+    {
+        setObjectName(QStringLiteral("tabBar"));
+        setDrawBase(false);
+        setExpanding(false);
+        setDocumentMode(true);
+        setMovable(true);
+        setTabsClosable(true);
+        setUsesScrollButtons(true);
+        setElideMode(Qt::ElideRight);
+        QFont chrome = QApplication::font();
+        chrome.setPixelSize(12);
+        setFont(chrome);
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setFixedHeight(titleRowHeight());
+        setMouseTracking(true);
+    }
+
+protected:
+    QSize tabSizeHint(int index) const override
+    {
+        QSize size = QTabBar::tabSizeHint(index);
+        if (size.width() < 80) {
+            size.setWidth(80);
+        }
+        if (size.width() > 200) {
+            size.setWidth(200);
+        }
+        size.setHeight(titleRowHeight());
+        return size;
+    }
+};
+
+class LinuxCaptionButton : public QAbstractButton
+{
+public:
+    enum class Kind {
+        Minimize,
+        Maximize,
+        Close
+    };
+    enum class Shape {
+        Kde,
+        Gnome,
+        Tiler
+    };
+
+    LinuxCaptionButton(Kind kind, Shape shape, QWidget *parent)
+        : QAbstractButton(parent)
+        , m_kind(kind)
+        , m_shape(shape)
+    {
+        setFocusPolicy(Qt::NoFocus);
+        setFixedSize(24, 24);
+        setCursor(Qt::ArrowCursor);
+        switch (kind) {
+        case Kind::Minimize:
+            setToolTip(QStringLiteral("Minimize"));
+            break;
+        case Kind::Maximize:
+            setToolTip(QStringLiteral("Maximize"));
+            break;
+        case Kind::Close:
+            setToolTip(QStringLiteral("Close"));
+            break;
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const bool hover = underMouse();
+        const bool down = isDown();
+        const QPalette pal = palette();
+        const bool dark = pal.color(QPalette::Window).lightness() < 128;
+
+        if (m_shape == Shape::Gnome) {
+            QColor fill = pal.color(QPalette::Text);
+            qreal alpha = dark ? 0.10 : 0.08;
+            if (down) {
+                alpha = dark ? 0.25 : 0.22;
+            } else if (hover) {
+                alpha = dark ? 0.17 : 0.14;
+            }
+            fill.setAlphaF(static_cast<float>(alpha));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            painter.drawEllipse(bounds);
+        } else if (m_shape == Shape::Tiler) {
+            if (hover || down) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(pal.color(down ? QPalette::Midlight : QPalette::Light));
+                painter.drawRoundedRect(bounds, 3.0, 3.0);
+            }
+        } else {
+            if (hover || down) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(pal.color(down ? QPalette::Midlight : QPalette::Light));
+                painter.drawRoundedRect(bounds, 2.0, 2.0);
+            }
+        }
+
+        QPen pen(pal.color(QPalette::ButtonText));
+        pen.setWidthF(m_shape == Shape::Gnome ? 1.5 : 1.2);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        const QRectF glyph = bounds.adjusted(6.0, 6.0, -6.0, -6.0);
+        switch (m_kind) {
+        case Kind::Minimize:
+            painter.drawLine(QPointF(glyph.left(), bounds.center().y()),
+                             QPointF(glyph.right(), bounds.center().y()));
+            break;
+        case Kind::Maximize:
+            painter.drawRect(glyph);
+            break;
+        case Kind::Close:
+            painter.drawLine(glyph.topLeft(), glyph.bottomRight());
+            painter.drawLine(glyph.topRight(), glyph.bottomLeft());
+            break;
+        }
+    }
+
+private:
+    Kind m_kind;
+    Shape m_shape;
+};
+
+class ResizeFrame : public QWidget
+{
+public:
+    explicit ResizeFrame(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, false);
+        setMouseTracking(true);
+    }
+
+    void setOutline(bool outline)
+    {
+        m_outline = outline;
+        update();
+    }
+
+    void layoutOver(QWidget *host)
+    {
+        if (host == nullptr) {
+            return;
+        }
+        setGeometry(host->rect());
+        QRegion region(rect());
+        region -= QRect(rect().adjusted(6, 6, -6, -6));
+        setMask(region);
+        raise();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!m_outline) {
+            return;
+        }
+        QPainter painter(this);
+        painter.setPen(palette().color(QPalette::Mid));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(rect().adjusted(0, 0, -1, -1));
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton) {
+            event->ignore();
+            return;
+        }
+        const Qt::Edges edges = edgesAt(event->position().toPoint());
+        if (edges && window()->windowHandle()) {
+            window()->windowHandle()->startSystemResize(edges);
+            event->accept();
+            return;
+        }
+        event->ignore();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        setCursor(cursorFor(edgesAt(event->position().toPoint())));
+    }
+
+private:
+    Qt::Edges edgesAt(QPoint pos) const
+    {
+        Qt::Edges edges;
+        if (pos.x() <= 6) {
+            edges |= Qt::LeftEdge;
+        }
+        if (pos.x() >= width() - 6) {
+            edges |= Qt::RightEdge;
+        }
+        if (pos.y() <= 6) {
+            edges |= Qt::TopEdge;
+        }
+        if (pos.y() >= height() - 6) {
+            edges |= Qt::BottomEdge;
+        }
+        return edges;
+    }
+
+    QCursor cursorFor(Qt::Edges edges) const
+    {
+        const bool left = edges.testFlag(Qt::LeftEdge);
+        const bool right = edges.testFlag(Qt::RightEdge);
+        const bool top = edges.testFlag(Qt::TopEdge);
+        const bool bottom = edges.testFlag(Qt::BottomEdge);
+        if ((left && top) || (right && bottom)) {
+            return Qt::SizeFDiagCursor;
+        }
+        if ((right && top) || (left && bottom)) {
+            return Qt::SizeBDiagCursor;
+        }
+        if (left || right) {
+            return Qt::SizeHorCursor;
+        }
+        if (top || bottom) {
+            return Qt::SizeVerCursor;
+        }
+        return Qt::ArrowCursor;
+    }
+
+    bool m_outline = false;
+};
+
+} // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
-    , m_editor(new QPlainTextEdit(this))
-    , m_document(new Document(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
-    setWindowTitle(QStringLiteral("CimpleNote"));
-    m_editor->setObjectName(QStringLiteral("editor"));
-    setCentralWidget(m_editor);
-    resize(800, 600);
-
-    auto *openAction = new QAction(this);
-    openAction->setObjectName(QStringLiteral("actionOpen"));
-    openAction->setShortcut(QKeySequence::Open);
-    openAction->setShortcutContext(Qt::WindowShortcut);
-    addAction(openAction);
-    connect(openAction, &QAction::triggered, this, [this]() { openFile(); });
-
-    auto *saveAction = new QAction(this);
-    saveAction->setObjectName(QStringLiteral("actionSave"));
-    saveAction->setShortcut(QKeySequence::Save);
-    saveAction->setShortcutContext(Qt::WindowShortcut);
-    addAction(saveAction);
-    connect(saveAction, &QAction::triggered, this, [this]() { saveFile(); });
-
-    auto *saveAsAction = new QAction(this);
-    saveAsAction->setObjectName(QStringLiteral("actionSaveAs"));
-    saveAsAction->setShortcut(QKeySequence::SaveAs);
-    saveAsAction->setShortcutContext(Qt::WindowShortcut);
-    addAction(saveAsAction);
-    connect(saveAsAction, &QAction::triggered, this, [this]() { saveFileAs(); });
+    setMinimumSize(640, 400);
+    resize(1200, 760);
+    setupWindowChrome();
+    setupShell();
+    setupActions();
+    applyIcons();
+    newTab();
 }
 
-bool MainWindow::loadFromPath(const QString &path, QString *error)
+void MainWindow::setupWindowChrome()
 {
-    FileLoader::Load loaded;
-    QString localError;
-    QString *outError = error != nullptr ? error : &localError;
-    if (!FileLoader::load(path, &loaded, outError)) {
-        return false;
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    setWindowFlags(windowFlags() | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
+#else
+    m_linuxIntegrated = true;
+    m_linuxDesktop = detectLinuxDesktop();
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+#endif
+}
+
+void MainWindow::setupShell()
+{
+    m_shell = new QWidget(this);
+    m_shell->setObjectName(QStringLiteral("shell"));
+    auto *root = new QVBoxLayout(m_shell);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto *titleRow = new TitleRow(m_shell);
+    m_titleRow = titleRow;
+    auto *row = new QHBoxLayout(titleRow);
+    row->setSpacing(0);
+    applyTitleRowInsets();
+
+    m_menuButton = new QToolButton(titleRow);
+    m_menuButton->setObjectName(QStringLiteral("menuButton"));
+    m_menuButton->setToolTip(QStringLiteral("Menu"));
+    m_menuButton->setAutoRaise(true);
+    m_menuButton->setFocusPolicy(Qt::TabFocus);
+    m_menuButton->setFixedSize(24, 24);
+    m_menuButton->setIconSize(QSize(16, 16));
+    m_menuButton->setPopupMode(QToolButton::InstantPopup);
+    m_menuButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    row->addWidget(m_menuButton, 0, Qt::AlignVCenter);
+    row->addSpacing(8);
+
+    m_tabBar = new NoteTabBar(titleRow);
+    row->addWidget(m_tabBar, 0, Qt::AlignVCenter);
+    row->addSpacing(4);
+
+    m_newTabButton = new QToolButton(titleRow);
+    m_newTabButton->setObjectName(QStringLiteral("newTabButton"));
+    m_newTabButton->setToolTip(QStringLiteral("New note"));
+    m_newTabButton->setAutoRaise(true);
+    m_newTabButton->setFocusPolicy(Qt::TabFocus);
+    m_newTabButton->setFixedSize(24, 24);
+    m_newTabButton->setIconSize(QSize(16, 16));
+    m_newTabButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    row->addWidget(m_newTabButton, 0, Qt::AlignVCenter);
+
+    auto *drag = new DragRegion(titleRow);
+    drag->setTiler(m_linuxDesktop == LinuxDesktop::Tiler);
+    m_dragRegion = drag;
+    row->addWidget(drag, 1);
+
+    if (m_linuxIntegrated) {
+        setupLinuxControls(row);
     }
-    m_document->setUtf8(loaded.utf8, loaded.lineEnding);
-    m_document->setPath(path);
-    m_document->setDirty(false);
-    applyEditorPolicy();
-    const QSignalBlocker blocker(m_editor);
-    m_editor->setPlainText(m_document->text());
-    m_editor->document()->setModified(false);
-    applyEditorPolicy();
-    return true;
-}
 
-bool MainWindow::saveToPath(const QString &path, QString *error)
-{
-    QString localError;
-    QString *outError = error != nullptr ? error : &localError;
-    const QByteArray bytes = editorBytes();
-    if (!SafeWrite::write(path, bytes, outError)) {
-        return false;
+    m_editorStack = new QStackedWidget(m_shell);
+    m_editorStack->setObjectName(QStringLiteral("editorStack"));
+    root->addWidget(titleRow);
+    root->addWidget(m_editorStack, 1);
+    setCentralWidget(m_shell);
+
+    connect(m_tabBar, &QTabBar::currentChanged, this, [this](int index) { onCurrentTabChanged(index); });
+    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) { onTabMoved(from, to); });
+
+    if (m_linuxIntegrated && m_linuxDesktop != LinuxDesktop::Tiler) {
+        auto *frame = new ResizeFrame(this);
+        frame->setOutline(m_linuxDesktop != LinuxDesktop::Tiler);
+        m_resizeFrame = frame;
     }
-    FileLoader::LineEnding ending = m_document->lineEnding();
-    FileLoader::analyze(bytes, &ending, nullptr);
-    m_document->setUtf8(bytes, ending);
-    m_document->setPath(path);
-    m_document->setDirty(false);
-    m_editor->document()->setModified(false);
-    applyEditorPolicy();
-    return true;
 }
 
-QString MainWindow::sizeModeNotice() const
+void MainWindow::setupLinuxControls(QHBoxLayout *row)
 {
-    return m_document->sizeModeNotice();
+    const LinuxCaptionButton::Shape shape = m_linuxDesktop == LinuxDesktop::Gnome
+        ? LinuxCaptionButton::Shape::Gnome
+        : (m_linuxDesktop == LinuxDesktop::Tiler ? LinuxCaptionButton::Shape::Tiler
+                                                 : LinuxCaptionButton::Shape::Kde);
+    const int clusterPad = m_linuxDesktop == LinuxDesktop::Kde ? 4 : 8;
+    row->addSpacing(clusterPad);
+
+    if (m_linuxDesktop == LinuxDesktop::Kde) {
+        auto *minimize = new LinuxCaptionButton(LinuxCaptionButton::Kind::Minimize, shape, m_titleRow);
+        auto *maximize = new LinuxCaptionButton(LinuxCaptionButton::Kind::Maximize, shape, m_titleRow);
+        connect(minimize, &QAbstractButton::clicked, this, [this]() { showMinimized(); });
+        connect(maximize, &QAbstractButton::clicked, this, [this]() {
+            if (isMaximized()) {
+                showNormal();
+            } else {
+                showMaximized();
+            }
+        });
+        row->addWidget(minimize, 0, Qt::AlignVCenter);
+        row->addSpacing(4);
+        row->addWidget(maximize, 0, Qt::AlignVCenter);
+        row->addSpacing(4);
+    }
+
+    auto *closeButton = new LinuxCaptionButton(LinuxCaptionButton::Kind::Close, shape, m_titleRow);
+    connect(closeButton, &QAbstractButton::clicked, this, [this]() { QWidget::close(); });
+    row->addWidget(closeButton, 0, Qt::AlignVCenter);
 }
 
-int MainWindow::undoLimit() const
+void MainWindow::setupActions()
 {
-    return m_document->undoLimit();
+    m_menu = new QMenu(m_menuButton);
+    m_menuButton->setMenu(m_menu);
+
+    m_newTabAction = m_menu->addAction(QStringLiteral("New tab"));
+    m_newTabAction->setObjectName(QStringLiteral("newTabAction"));
+    m_newTabAction->setShortcut(QKeySequence::New);
+    m_newTabAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_newTabAction);
+    connect(m_newTabAction, &QAction::triggered, this, [this]() { newTab(); });
+    connect(m_newTabButton, &QToolButton::clicked, m_newTabAction, &QAction::trigger);
+
+    m_openAction = m_menu->addAction(QStringLiteral("Open\u2026"));
+    m_openAction->setObjectName(QStringLiteral("openAction"));
+    m_openAction->setShortcut(QKeySequence::Open);
+    m_openAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_openAction);
+    connect(m_openAction, &QAction::triggered, this, [this]() { openFile(); });
+
+    m_saveAction = m_menu->addAction(QStringLiteral("Save"));
+    m_saveAction->setObjectName(QStringLiteral("saveAction"));
+    m_saveAction->setShortcut(QKeySequence::Save);
+    m_saveAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_saveAction);
+    connect(m_saveAction, &QAction::triggered, this, [this]() { saveFile(); });
+
+    m_saveAsAction = m_menu->addAction(QStringLiteral("Save As\u2026"));
+    m_saveAsAction->setObjectName(QStringLiteral("saveAsAction"));
+    m_saveAsAction->setShortcut(QKeySequence::SaveAs);
+    m_saveAsAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_saveAsAction);
+    connect(m_saveAsAction, &QAction::triggered, this, [this]() { saveFileAs(); });
+
+    m_menu->addSeparator();
+
+    m_closeTabAction = m_menu->addAction(QStringLiteral("Close tab"));
+    m_closeTabAction->setObjectName(QStringLiteral("closeTabAction"));
+    m_closeTabAction->setShortcut(QKeySequence::Close);
+    m_closeTabAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_closeTabAction);
+    connect(m_closeTabAction, &QAction::triggered, this, [this]() { closeCurrentTab(); });
+
+    m_quitAction = m_menu->addAction(QStringLiteral("Quit"));
+    m_quitAction->setObjectName(QStringLiteral("quitAction"));
+    m_quitAction->setShortcut(QKeySequence::Quit);
+    m_quitAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_quitAction);
+    connect(m_quitAction, &QAction::triggered, this, [this]() { close(); });
+
+    auto *next = new QAction(this);
+    next->setObjectName(QStringLiteral("nextTabAction"));
+    next->setShortcut(QKeySequence::NextChild);
+    next->setShortcutContext(Qt::ApplicationShortcut);
+    addAction(next);
+    connect(next, &QAction::triggered, this, [this]() { nextTab(); });
+
+    auto *previous = new QAction(this);
+    previous->setObjectName(QStringLiteral("previousTabAction"));
+    previous->setShortcut(QKeySequence::PreviousChild);
+    previous->setShortcutContext(Qt::ApplicationShortcut);
+    addAction(previous);
+    connect(previous, &QAction::triggered, this, [this]() { previousTab(); });
+
+    m_saveAction->setEnabled(false);
 }
 
-bool MainWindow::highlightingEnabled() const
+void MainWindow::applyIcons()
 {
-    return m_document->highlightingEnabled();
+    Icons::refresh();
+    if (m_menuButton != nullptr) {
+        m_menuButton->setIcon(Icons::menu());
+        m_menuButton->setIconSize(QSize(16, 16));
+    }
+    if (m_newTabButton != nullptr) {
+        m_newTabButton->setIcon(Icons::plus());
+        m_newTabButton->setIconSize(QSize(16, 16));
+    }
+    for (const TabSession &tab : m_tabs) {
+        if (tab.button != nullptr) {
+            tab.button->update();
+        }
+    }
 }
 
-QString MainWindow::documentPath() const
+void MainWindow::applyTitleRowInsets()
 {
-    return m_document->path();
+    if (m_titleRow == nullptr) {
+        return;
+    }
+    auto *row = qobject_cast<QHBoxLayout *>(m_titleRow->layout());
+    if (row == nullptr) {
+        return;
+    }
+#ifdef Q_OS_MACOS
+    const int left = isFullScreen() ? 8 : 78;
+    row->setContentsMargins(left, 0, 0, 0);
+#elif defined(Q_OS_WIN)
+    row->setContentsMargins(8, 0, 146, 0);
+#else
+    row->setContentsMargins(8, 0, 8, 0);
+#endif
+}
+
+void MainWindow::updateResizeFrame()
+{
+    auto *frame = static_cast<ResizeFrame *>(m_resizeFrame);
+    if (frame == nullptr) {
+        return;
+    }
+    const bool off = isMaximized() || isFullScreen() || m_linuxDesktop == LinuxDesktop::Tiler;
+    frame->setVisible(!off);
+    if (!off) {
+        frame->layoutOver(this);
+    }
+}
+
+MainWindow::LinuxDesktop MainWindow::detectLinuxDesktop() const
+{
+    const QString desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP").toLower();
+    const QString session = qEnvironmentVariable("XDG_SESSION_DESKTOP").toLower();
+    const QString combined = desktop + QLatin1Char(':') + session;
+    const QStringList tilers = {
+        QStringLiteral("hyprland"),
+        QStringLiteral("sway"),
+        QStringLiteral("i3"),
+        QStringLiteral("awesome"),
+        QStringLiteral("dwm"),
+        QStringLiteral("bspwm"),
+        QStringLiteral("qtile"),
+        QStringLiteral("river"),
+        QStringLiteral("niri"),
+        QStringLiteral("xmonad"),
+        QStringLiteral("herbstluftwm"),
+        QStringLiteral("leftwm"),
+    };
+    for (const QString &tiler : tilers) {
+        if (combined.contains(tiler)) {
+            return LinuxDesktop::Tiler;
+        }
+    }
+    if (combined.contains(QLatin1String("gnome"))) {
+        return LinuxDesktop::Gnome;
+    }
+    return LinuxDesktop::Kde;
+}
+
+QPlainTextEdit *MainWindow::createEditor()
+{
+    auto *editor = new QPlainTextEdit;
+    editor->setObjectName(QStringLiteral("editor"));
+    editor->setFrameStyle(QFrame::NoFrame);
+    editor->setPlaceholderText(QString());
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPixelSize(14);
+    editor->setFont(font);
+    editor->document()->setDocumentMargin(12);
+    editor->setUndoRedoEnabled(true);
+    editor->document()->setModified(false);
+    connect(editor, &QPlainTextEdit::textChanged, this, [this]() { onEditorTextChanged(); });
+    connect(editor->document(), &QTextDocument::modificationChanged, this, [this](bool) { onModificationChanged(); });
+    return editor;
+}
+
+void MainWindow::newTab()
+{
+    TabSession session;
+    session.editor = createEditor();
+    session.document = new Document(this);
+    const int index = m_tabBar->addTab(untitledTitle());
+    m_editorStack->insertWidget(index, session.editor);
+    m_tabs.insert(index, session);
+    attachTabButton(index);
+    applyEditorPolicy(index);
+    m_tabBar->setCurrentIndex(index);
+    session.editor->document()->setModified(false);
+    session.editor->setFocus();
+    updateTabTitle(index);
+    updateWindowTitle();
+    updateSaveEnabled();
+    syncEditorName();
+}
+
+void MainWindow::attachTabButton(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    auto *button = new TabButton(m_tabBar);
+    button->setDocument(m_tabs[index].editor->document());
+    m_tabBar->setTabButton(index, QTabBar::RightSide, button);
+    m_tabs[index].button = button;
+    connect(button, &QAbstractButton::clicked, this, [this, button]() {
+        for (int i = 0; i < m_tabBar->count(); ++i) {
+            if (m_tabBar->tabButton(i, QTabBar::RightSide) == button) {
+                closeTabAt(i, true);
+                return;
+            }
+        }
+    });
 }
 
 void MainWindow::openFile()
 {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Open"));
+    const QString path = chooseFile(false);
     if (path.isEmpty()) {
         return;
+    }
+    const int existing = indexOfPath(path);
+    if (existing >= 0) {
+        m_tabBar->setCurrentIndex(existing);
+        return;
+    }
+    if (!tabIsEmptyUntitled(currentIndex())) {
+        newTab();
     }
     QString error;
     if (!loadFromPath(path, &error)) {
         QMessageBox::warning(this, QStringLiteral("CimpleNote"), error);
+        if (tabIsEmptyUntitled(currentIndex()) && m_tabs.size() > 1) {
+            closeTabAt(currentIndex(), false);
+        }
     }
 }
 
 void MainWindow::saveFile()
 {
-    if (m_document->path().isEmpty()) {
+    Document *document = currentDocument();
+    if (document == nullptr) {
+        return;
+    }
+    if (document->path().isEmpty()) {
         saveFileAs();
         return;
     }
     QString error;
-    if (!saveToPath(m_document->path(), &error)) {
+    if (!saveToPath(document->path(), &error)) {
         QMessageBox::warning(this, QStringLiteral("CimpleNote"), error);
     }
 }
 
 void MainWindow::saveFileAs()
 {
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save As"));
+    const QString path = chooseFile(true);
     if (path.isEmpty()) {
         return;
     }
@@ -138,26 +751,401 @@ void MainWindow::saveFileAs()
     }
 }
 
-void MainWindow::applyEditorPolicy()
+QString MainWindow::chooseFile(bool save)
 {
-    QTextDocument *doc = m_editor->document();
+    QFileDialog dialog(this, save ? QStringLiteral("Save As") : QStringLiteral("Open"));
+    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+    dialog.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    if (dialog.exec() != QDialog::Accepted) {
+        return {};
+    }
+    const QStringList files = dialog.selectedFiles();
+    if (files.isEmpty()) {
+        return {};
+    }
+    return files.constFirst();
+}
+
+bool MainWindow::loadFromPath(const QString &path, QString *error)
+{
+    const int existing = indexOfPath(path);
+    if (existing >= 0) {
+        m_tabBar->setCurrentIndex(existing);
+        return true;
+    }
+    if (m_tabs.isEmpty()) {
+        newTab();
+    }
+    FileLoader::Load loaded;
+    QString localError;
+    QString *outError = error != nullptr ? error : &localError;
+    if (!FileLoader::load(path, &loaded, outError)) {
+        return false;
+    }
+    const int index = currentIndex();
+    TabSession &session = m_tabs[index];
+    session.document->setUtf8(loaded.utf8, loaded.lineEnding);
+    session.document->setPath(path);
+    session.document->setDirty(false);
+    applyEditorPolicy(index);
+    const QSignalBlocker blocker(session.editor);
+    session.editor->setPlainText(session.document->text());
+    session.editor->document()->setModified(false);
+    applyEditorPolicy(index);
+    updateTabTitle(index);
+    updateWindowTitle();
+    updateSaveEnabled();
+    if (session.button != nullptr) {
+        session.button->update();
+    }
+    return true;
+}
+
+bool MainWindow::saveToPath(const QString &path, QString *error)
+{
+    const int index = currentIndex();
+    if (index < 0) {
+        return false;
+    }
+    QString localError;
+    QString *outError = error != nullptr ? error : &localError;
+    const QByteArray bytes = editorBytes(index);
+    if (!SafeWrite::write(path, bytes, outError)) {
+        return false;
+    }
+    TabSession &session = m_tabs[index];
+    FileLoader::LineEnding ending = session.document->lineEnding();
+    FileLoader::analyze(bytes, &ending, nullptr);
+    session.document->setUtf8(bytes, ending);
+    session.document->setPath(path);
+    session.document->setDirty(false);
+    session.editor->document()->setModified(false);
+    applyEditorPolicy(index);
+    updateTabTitle(index);
+    updateWindowTitle();
+    updateSaveEnabled();
+    return true;
+}
+
+QString MainWindow::sizeModeNotice() const
+{
+    Document *document = currentDocument();
+    return document != nullptr ? document->sizeModeNotice() : QString();
+}
+
+int MainWindow::undoLimit() const
+{
+    Document *document = currentDocument();
+    return document != nullptr ? document->undoLimit() : -1;
+}
+
+bool MainWindow::highlightingEnabled() const
+{
+    Document *document = currentDocument();
+    return document != nullptr && document->highlightingEnabled();
+}
+
+QString MainWindow::documentPath() const
+{
+    Document *document = currentDocument();
+    return document != nullptr ? document->path() : QString();
+}
+
+void MainWindow::applyEditorPolicy(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    QPlainTextEdit *editor = m_tabs[index].editor;
+    Document *document = m_tabs[index].document;
+    QTextDocument *doc = editor->document();
     doc->setMaximumBlockCount(0);
-    if (m_document->sizeMode() == Document::SizeMode::Fast) {
-        m_editor->setUndoRedoEnabled(false);
+    if (document->sizeMode() == Document::SizeMode::Fast) {
+        editor->setUndoRedoEnabled(false);
         doc->setUndoRedoEnabled(false);
         doc->clearUndoRedoStacks();
-        m_editor->setProperty("sizeModeNotice", m_document->sizeModeNotice());
-        m_editor->setStatusTip(m_document->sizeModeNotice());
+        editor->setProperty("sizeModeNotice", document->sizeModeNotice());
+        editor->setStatusTip(document->sizeModeNotice());
     } else {
-        m_editor->setUndoRedoEnabled(true);
+        editor->setUndoRedoEnabled(true);
         doc->setUndoRedoEnabled(true);
-        m_editor->setProperty("sizeModeNotice", QString());
-        m_editor->setStatusTip(QString());
+        editor->setProperty("sizeModeNotice", QString());
+        editor->setStatusTip(QString());
     }
 }
 
-QByteArray MainWindow::editorBytes() const
+QByteArray MainWindow::editorBytes(int index) const
 {
+    const TabSession &session = m_tabs.at(index);
     return FileLoader::encode(
-        m_editor->toPlainText(), m_document->lineEnding(), m_document->utf8());
+        session.editor->toPlainText(), session.document->lineEnding(), session.document->utf8());
+}
+
+void MainWindow::closeCurrentTab()
+{
+    closeTabAt(currentIndex(), true);
+}
+
+void MainWindow::closeTabAt(int index, bool promptIfModified)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    if (promptIfModified && m_tabs[index].editor->document()->isModified()) {
+        if (!promptToSaveTab(index)) {
+            return;
+        }
+        if (index >= m_tabs.size()) {
+            return;
+        }
+        if (m_tabs[index].editor->document()->isModified()) {
+            return;
+        }
+    }
+    TabSession session = m_tabs.takeAt(index);
+    m_tabBar->removeTab(index);
+    m_editorStack->removeWidget(session.editor);
+    session.editor->deleteLater();
+    session.document->deleteLater();
+    if (m_tabs.isEmpty()) {
+        newTab();
+    } else {
+        updateWindowTitle();
+        updateSaveEnabled();
+        syncEditorName();
+        if (QPlainTextEdit *editor = currentEditor()) {
+            editor->setFocus();
+        }
+    }
+}
+
+bool MainWindow::promptToSaveTab(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return true;
+    }
+    const QString title = noteTitle(index);
+    const auto result = QMessageBox::question(
+        this,
+        QStringLiteral("CimpleNote"),
+        QStringLiteral("Save changes to \"%1\"?").arg(title),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+        QMessageBox::Save);
+    if (result == QMessageBox::Cancel) {
+        return false;
+    }
+    if (result == QMessageBox::Discard) {
+        m_tabs[index].editor->document()->setModified(false);
+        return true;
+    }
+    const int previous = currentIndex();
+    m_tabBar->setCurrentIndex(index);
+    saveFile();
+    m_tabBar->setCurrentIndex(previous);
+    return !m_tabs[index].editor->document()->isModified();
+}
+
+void MainWindow::nextTab()
+{
+    const int count = m_tabBar->count();
+    if (count <= 0) {
+        return;
+    }
+    m_tabBar->setCurrentIndex((m_tabBar->currentIndex() + 1) % count);
+}
+
+void MainWindow::previousTab()
+{
+    const int count = m_tabBar->count();
+    if (count <= 0) {
+        return;
+    }
+    m_tabBar->setCurrentIndex((m_tabBar->currentIndex() + count - 1) % count);
+}
+
+void MainWindow::onTabMoved(int from, int to)
+{
+    if (from < 0 || to < 0 || from >= m_tabs.size() || to >= m_tabs.size()) {
+        return;
+    }
+    m_tabs.move(from, to);
+    QWidget *widget = m_editorStack->widget(from);
+    m_editorStack->removeWidget(widget);
+    m_editorStack->insertWidget(to, widget);
+    syncEditorName();
+}
+
+void MainWindow::onCurrentTabChanged(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    m_editorStack->setCurrentIndex(index);
+    m_tabs[index].editor->setFocus();
+    updateWindowTitle();
+    updateSaveEnabled();
+    syncEditorName();
+    for (const TabSession &tab : m_tabs) {
+        if (tab.button != nullptr) {
+            tab.button->update();
+        }
+    }
+}
+
+void MainWindow::onEditorTextChanged()
+{
+    const int index = indexOfEditor(qobject_cast<QPlainTextEdit *>(sender()));
+    if (index < 0) {
+        return;
+    }
+    updateTabTitle(index);
+    if (index == currentIndex()) {
+        updateWindowTitle();
+    }
+}
+
+void MainWindow::onModificationChanged()
+{
+    updateSaveEnabled();
+    const int index = currentIndex();
+    if (index >= 0 && index < m_tabs.size() && m_tabs[index].button != nullptr) {
+        m_tabs[index].button->update();
+    }
+}
+
+void MainWindow::updateTabTitle(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    m_tabBar->setTabText(index, noteTitle(index));
+}
+
+void MainWindow::updateWindowTitle()
+{
+    setWindowTitle(windowTitleFor(noteTitle(currentIndex())));
+}
+
+void MainWindow::updateSaveEnabled()
+{
+    QPlainTextEdit *editor = currentEditor();
+    const bool modified = editor != nullptr && editor->document()->isModified();
+    if (m_saveAction != nullptr) {
+        m_saveAction->setEnabled(modified);
+    }
+    Document *document = currentDocument();
+    if (document != nullptr) {
+        document->setDirty(modified);
+    }
+}
+
+void MainWindow::syncEditorName()
+{
+    for (int index = 0; index < m_tabs.size(); ++index) {
+        m_tabs[index].editor->setObjectName(QStringLiteral("editor"));
+    }
+}
+
+QPlainTextEdit *MainWindow::currentEditor() const
+{
+    const int index = currentIndex();
+    if (index < 0 || index >= m_tabs.size()) {
+        return nullptr;
+    }
+    return m_tabs[index].editor;
+}
+
+Document *MainWindow::currentDocument() const
+{
+    const int index = currentIndex();
+    if (index < 0 || index >= m_tabs.size()) {
+        return nullptr;
+    }
+    return m_tabs[index].document;
+}
+
+int MainWindow::currentIndex() const
+{
+    return m_tabBar != nullptr ? m_tabBar->currentIndex() : -1;
+}
+
+int MainWindow::indexOfPath(const QString &path) const
+{
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    for (int index = 0; index < m_tabs.size(); ++index) {
+        const QString tabPath = m_tabs[index].document->path();
+        if (tabPath.isEmpty()) {
+            continue;
+        }
+        const QFileInfo info(tabPath);
+        if (info.canonicalFilePath() == canonical && !canonical.isEmpty()) {
+            return index;
+        }
+        if (info.absoluteFilePath() == absolute) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+int MainWindow::indexOfEditor(const QPlainTextEdit *editor) const
+{
+    for (int index = 0; index < m_tabs.size(); ++index) {
+        if (m_tabs[index].editor == editor) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+QString MainWindow::noteTitle(int index) const
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return untitledTitle();
+    }
+    return firstNonEmptyLine(m_tabs[index].editor->toPlainText());
+}
+
+bool MainWindow::tabIsEmptyUntitled(int index) const
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return false;
+    }
+    const TabSession &session = m_tabs[index];
+    return session.document->path().isEmpty() && session.editor->toPlainText().isEmpty()
+        && !session.editor->document()->isModified();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    for (int index = 0; index < m_tabs.size(); ++index) {
+        if (!m_tabs[index].editor->document()->isModified()) {
+            continue;
+        }
+        if (!promptToSaveTab(index)) {
+            event->ignore();
+            return;
+        }
+    }
+    event->accept();
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        applyTitleRowInsets();
+        updateResizeFrame();
+    }
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+        applyIcons();
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    updateResizeFrame();
 }

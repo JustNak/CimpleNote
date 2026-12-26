@@ -426,7 +426,7 @@ inline SmokeSample runSmokeChild(const QString &appPath)
             }
         }
         out += proc.readAllStandardOutput();
-        if (!seenSmoke && out.contains("CimpleNote smoke: shown title=CimpleNote")) {
+        if (!seenSmoke && out.contains("CimpleNote smoke: shown title=Untitled - CimpleNote")) {
             startupNsecs = timer.nsecsElapsed();
             seenSmoke = true;
         }
@@ -444,7 +444,7 @@ inline SmokeSample runSmokeChild(const QString &appPath)
     }
     proc.waitForFinished(2000);
     out += proc.readAllStandardOutput();
-    if (!seenSmoke && out.contains("CimpleNote smoke: shown title=CimpleNote")) {
+    if (!seenSmoke && out.contains("CimpleNote smoke: shown title=Untitled - CimpleNote")) {
         startupNsecs = timer.nsecsElapsed();
         seenSmoke = true;
     }
@@ -510,7 +510,7 @@ inline SmokeSample runSmokeChild(const QString &appPath)
         const ssize_t n = ::read(outpipe[0], buf, sizeof(buf));
         if (n > 0) {
             out.append(buf, static_cast<int>(n));
-            if (!seenSmoke && out.contains("CimpleNote smoke: shown title=CimpleNote")) {
+            if (!seenSmoke && out.contains("CimpleNote smoke: shown title=Untitled - CimpleNote")) {
                 startupNsecs = timer.nsecsElapsed();
                 seenSmoke = true;
             }
@@ -543,7 +543,7 @@ inline SmokeSample runSmokeChild(const QString &appPath)
         }
     }
     ::close(outpipe[0]);
-    if (!seenSmoke && out.contains("CimpleNote smoke: shown title=CimpleNote")) {
+    if (!seenSmoke && out.contains("CimpleNote smoke: shown title=Untitled - CimpleNote")) {
         startupNsecs = timer.nsecsElapsed();
         seenSmoke = true;
     }

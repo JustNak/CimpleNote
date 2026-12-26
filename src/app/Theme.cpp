@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QFile>
 #include <QLatin1String>
 #include <QPalette>
 #include <QWidget>
@@ -101,5 +102,10 @@ void Theme::apply(Qt::ColorScheme scheme)
     for (QWidget *widget : widgets) {
         widget->setPalette(palette);
     }
-    app->setStyleSheet(app->styleSheet());
+    QFile style(QStringLiteral(":/style/app.qss"));
+    if (style.open(QIODevice::ReadOnly)) {
+        app->setStyleSheet(QString::fromUtf8(style.readAll()));
+    } else {
+        app->setStyleSheet(app->styleSheet());
+    }
 }

@@ -1,0 +1,1 @@
+cimplenote_add_qt_test(tst_shell tst_shell.cpp LIBRARIES cimplenote_window)

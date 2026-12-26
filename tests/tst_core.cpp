@@ -110,14 +110,14 @@ void CoreTest::fastModeNoticeAndLimits()
 void CoreTest::chromeFreeShortcuts()
 {
     MainWindow window;
-    QCOMPARE(window.windowTitle(), QStringLiteral("CimpleNote"));
+    QCOMPARE(window.windowTitle(), QStringLiteral("Untitled - CimpleNote"));
     QCOMPARE(window.objectName(), QStringLiteral("mainWindow"));
     QVERIFY(window.menuWidget() == nullptr);
     QVERIFY(window.findChildren<QToolBar *>().isEmpty());
 
-    QAction *openAction = window.findChild<QAction *>(QStringLiteral("actionOpen"));
-    QAction *saveAction = window.findChild<QAction *>(QStringLiteral("actionSave"));
-    QAction *saveAsAction = window.findChild<QAction *>(QStringLiteral("actionSaveAs"));
+    QAction *openAction = window.findChild<QAction *>(QStringLiteral("openAction"));
+    QAction *saveAction = window.findChild<QAction *>(QStringLiteral("saveAction"));
+    QAction *saveAsAction = window.findChild<QAction *>(QStringLiteral("saveAsAction"));
     QVERIFY(openAction != nullptr);
     QVERIFY(saveAction != nullptr);
     QVERIFY(saveAsAction != nullptr);
