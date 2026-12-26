@@ -7,14 +7,16 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QImage>
 #include <QLatin1String>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QPoint>
 #include <QString>
-#include <QTabBar>
 #include <QTest>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QWidget>
 
 #include <cstdio>
@@ -24,6 +26,83 @@ namespace {
 QColor hexColor(const char *hex)
 {
     return QColor(QLatin1String(hex));
+}
+
+QColor sampleWindowPixel(QWidget &window, QWidget *widget, const QPoint &local)
+{
+    const QImage image = window.grab().toImage();
+    if (widget == nullptr || image.isNull() || image.width() <= 0 || image.height() <= 0) {
+        return {};
+    }
+    const QPoint mapped = widget->mapTo(&window, local);
+    const qreal dpr = image.devicePixelRatio();
+    const int x = qBound(0, qRound(static_cast<qreal>(mapped.x()) * dpr), image.width() - 1);
+    const int y = qBound(0, qRound(static_cast<qreal>(mapped.y()) * dpr), image.height() - 1);
+    return image.pixelColor(x, y);
+}
+
+bool colorNear(const QColor &got, const QColor &want, int slop)
+{
+    return qAbs(got.red() - want.red()) <= slop && qAbs(got.green() - want.green()) <= slop
+        && qAbs(got.blue() - want.blue()) <= slop;
+}
+
+void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
+{
+    const bool dark = scheme == Qt::ColorScheme::Dark;
+    const QPalette palette = Theme::paletteFor(scheme);
+    const QColor base = palette.color(QPalette::Base);
+    const QColor alternate = palette.color(QPalette::AlternateBase);
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    auto *drag = window.findChild<QWidget *>(QStringLiteral("dragRegion"));
+    auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    auto *page = editor != nullptr ? editor->parentWidget() : nullptr;
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY(titleRow != nullptr);
+    QVERIFY(drag != nullptr);
+    QVERIFY(editor != nullptr);
+    QVERIFY(page != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(menuButton != nullptr);
+
+    const QColor titlePx = sampleWindowPixel(window, drag, QPoint(qMax(4, drag->width() / 2), qMax(4, drag->height() / 2)));
+    const QColor editorPx = sampleWindowPixel(window, page, QPoint(12, 20));
+    qInfo().noquote() << (dark ? "dark" : "light") << "titleRow" << titlePx.name() << "luma" << qGray(titlePx.rgb());
+    qInfo().noquote() << (dark ? "dark" : "light") << "editor" << editorPx.name() << "luma" << qGray(editorPx.rgb());
+    QVERIFY2(colorNear(titlePx, base, 8),
+             qPrintable(QStringLiteral("titleRow pixel %1 want %2").arg(titlePx.name(), base.name())));
+    QVERIFY2(colorNear(editorPx, base, 8),
+             qPrintable(QStringLiteral("editor pixel %1 want %2").arg(editorPx.name(), base.name())));
+    if (dark) {
+        QVERIFY2(qGray(titlePx.rgb()) < 48, "FAIL titleRow stayed light after Dark apply");
+        QVERIFY2(qGray(editorPx.rgb()) < 48, "FAIL editor canvas stayed light after Dark apply");
+    } else {
+        QVERIFY2(qGray(titlePx.rgb()) > 220, "FAIL titleRow stayed dark after Light apply");
+        QVERIFY2(qGray(editorPx.rgb()) > 220, "FAIL editor canvas stayed dark after Light apply");
+    }
+
+    const bool restoreHidden = !sidebar->isVisible();
+    if (restoreHidden) {
+        QTest::mouseClick(menuButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QVERIFY(sidebar->isVisible());
+    }
+    const QColor sidebarPx = sampleWindowPixel(window, sidebar, QPoint(4, qMax(8, sidebar->height() / 2)));
+    qInfo().noquote() << (dark ? "dark" : "light") << "sidebar" << sidebarPx.name() << "luma"
+                      << qGray(sidebarPx.rgb());
+    QVERIFY2(colorNear(sidebarPx, alternate, 8),
+             qPrintable(QStringLiteral("sidebar pixel %1 want %2").arg(sidebarPx.name(), alternate.name())));
+    if (dark) {
+        QVERIFY2(qGray(sidebarPx.rgb()) < 48, "FAIL sidebar stayed light after Dark apply");
+    } else {
+        QVERIFY2(qGray(sidebarPx.rgb()) > 220, "FAIL sidebar stayed dark after Light apply");
+    }
+    if (restoreHidden) {
+        QTest::mouseClick(menuButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QVERIFY(!sidebar->isVisible());
+    }
 }
 
 } // namespace
@@ -169,6 +248,7 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     Theme::apply(Qt::ColorScheme::Light);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_theme_light.png"));
+    assertRenderedScheme(window, Qt::ColorScheme::Light);
 
     QElapsedTimer timer;
     timer.start();
@@ -179,15 +259,12 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QCOMPARE(editor->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
     QCOMPARE(editor->palette().color(QPalette::Text), darkPalette.color(QPalette::Text));
     auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
-    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
     auto *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
     auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
     QVERIFY(titleRow != nullptr);
-    QVERIFY(tabBar != nullptr);
     QVERIFY(shell != nullptr);
     QVERIFY(sidebar != nullptr);
     QCOMPARE(titleRow->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
-    QCOMPARE(tabBar->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
     QCOMPARE(shell->palette().color(QPalette::Base), darkPalette.color(QPalette::Base));
     QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
              darkPalette.color(QPalette::AlternateBase));
@@ -196,6 +273,7 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QCOMPARE(editor->document(), document);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_theme_dark.png"));
+    assertRenderedScheme(window, Qt::ColorScheme::Dark);
 
     timer.restart();
     Theme::apply(Qt::ColorScheme::Light);
@@ -205,10 +283,11 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QCOMPARE(editor->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
     QCOMPARE(editor->palette().color(QPalette::Text), lightPalette.color(QPalette::Text));
     QCOMPARE(titleRow->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
-    QCOMPARE(tabBar->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
     QCOMPARE(shell->palette().color(QPalette::Base), lightPalette.color(QPalette::Base));
     QCOMPARE(sidebar->palette().color(QPalette::AlternateBase),
              lightPalette.color(QPalette::AlternateBase));
+    QCoreApplication::processEvents();
+    assertRenderedScheme(window, Qt::ColorScheme::Light);
 
     QCOMPARE(editor->toPlainText(), QStringLiteral("theme switch"));
     QCOMPARE(editor->textCursor().position(), 5);
