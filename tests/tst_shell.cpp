@@ -41,9 +41,13 @@ void clickBox(QMessageBox::StandardButton button)
     QWidget *modal = QApplication::activeModalWidget();
     auto *box = qobject_cast<QMessageBox *>(modal);
     QVERIFY2(box != nullptr, "FAIL expected a CimpleNote close prompt");
-    QCOMPARE(box->windowTitle(), QStringLiteral("CimpleNote"));
     QVERIFY(box->text().startsWith(QStringLiteral("Save changes to \"")));
     QVERIFY(box->text().endsWith(QStringLiteral("\"?")));
+#ifndef Q_OS_MACOS
+    // Qt on macOS does not surface QMessageBox::question's title as
+    // windowTitle() (no title bar on alerts / the offscreen cocoa path).
+    QCOMPARE(box->windowTitle(), QStringLiteral("CimpleNote"));
+#endif
     QAbstractButton *target = box->button(button);
     QVERIFY(target != nullptr);
     QTest::mouseClick(target, Qt::LeftButton);
