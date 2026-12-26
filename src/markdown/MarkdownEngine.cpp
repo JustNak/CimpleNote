@@ -9,6 +9,52 @@ namespace {
 
 std::uint64_t g_scans = 0;
 
+void applyListInterrupt(BlockState& st, int indent) noexcept
+{
+    if (st.listDepth() <= 0 || !indentClosesList(indent, st.contentIndent())) {
+        return;
+    }
+    if (indent < 2 || st.listDepth() <= 1) {
+        st.setListDepth(0);
+        st.setContentIndent(0);
+        return;
+    }
+    const int newDepth = st.listDepth() - 1;
+    st.setListDepth(newDepth < 1 ? 1 : newDepth);
+    if (st.listDepth() <= 1) {
+        st.setContentIndent(2);
+        return;
+    }
+    int ci = st.contentIndent() - 2;
+    if (ci < 2) {
+        ci = 2;
+    }
+    if (indent < ci) {
+        ci = indent;
+    }
+    st.setContentIndent(ci);
+}
+
+int listDepthForNewItem(const BlockState& inState, int markerIndent) noexcept
+{
+    const int depth = inState.listDepth();
+    if (depth <= 0) {
+        return 1;
+    }
+    if (markerIndent >= inState.contentIndent()) {
+        return depth >= 15 ? 15 : depth + 1;
+    }
+    if (markerIndent < 2) {
+        return 1;
+    }
+    const int pad = inState.listOrdered() ? 3 : 2;
+    if (markerIndent >= inState.contentIndent() - pad) {
+        return depth;
+    }
+    const int stepped = depth - 1;
+    return stepped < 1 ? 1 : stepped;
+}
+
 void addSpan(std::vector<Span>& out, std::uint32_t start, std::uint32_t end, SpanKind kind)
 {
     if (end <= start) {
@@ -156,9 +202,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        if (inState.listDepth() > 0 && indentClosesList(atxIndent, inState.contentIndent())) {
-            r.outState.setListDepth(0);
-        }
+        applyListInterrupt(r.outState, atxIndent);
         return r;
     }
 
@@ -168,7 +212,6 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         r.outState.setKind(BlockState::Kind::Document);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        r.outState.setListDepth(0);
         return r;
     }
 
@@ -189,13 +232,11 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
             const std::size_t infoAt = static_cast<std::size_t>(fence.info.data() - rest.data());
             addSpan(r.spans, u32(index + infoAt), u32(index + infoAt + fence.info.size()), SpanKind::InfoString);
         }
+        applyListInterrupt(r.outState, fence.indent);
         r.outState.setFence(fence.ch, fence.length, fence.indent);
         r.outState.setQuoteDepth(qdepth);
         r.outState.setSetextCandidate(false);
         r.outState.setInTable(false);
-        if (inState.listDepth() > 0 && indentClosesList(fence.indent, inState.contentIndent())) {
-            r.outState.setListDepth(0);
-        }
         return r;
     }
 
@@ -212,7 +253,7 @@ ScanResult MarkdownEngine::scanLine(std::string_view line, BlockState inState)
         }
         InlineScanner::appendSpans(r.spans, rest.substr(bodyAt), u32(index + bodyAt));
         r.outState.setKind(BlockState::Kind::Paragraph);
-        r.outState.setListDepth(inState.listDepth() + 1);
+        r.outState.setListDepth(listDepthForNewItem(inState, list.markerIndent));
         r.outState.setListOrdered(list.ordered);
         r.outState.setContentIndent(list.contentIndent);
         r.outState.setSetextCandidate(false);

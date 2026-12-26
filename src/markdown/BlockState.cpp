@@ -104,7 +104,13 @@ void BlockState::setFence(char ch, int length, int indent) noexcept
     } else {
         bits_ &= ~kFenceTildeBit;
     }
-    setContentIndent(indent);
+    // Bits 13-17 hold innermost list contentIndent while a list is open.
+    // scanLine does not strip fence-body indent; HtmlRenderer stores fence
+    // indent on its own stack. Only a document-level fence (listDepth==0)
+    // stores the opener column here, for closer matching.
+    if (listDepth() == 0) {
+        setContentIndent(indent);
+    }
     setSetextCandidate(false);
     setInTable(false);
 }

@@ -15,7 +15,11 @@ namespace cimplenote {
 //   [4..11]  fenceLen/cols   opening fence run length, or table-header cell count
 //                            0..255 (fence and table-candidate never overlap)
 //   [12]     fenceTilde      0 = backtick fence, 1 = tilde fence
-//   [13..17] indent          fence opening indent, or list-item content indent, 0..31
+//   [13..17] indent          innermost list content indent 0..31, or (when
+//                            listDepth==0) a document-level fence opening indent.
+//                            QSyntaxHighlighter::userState() is one 32-bit word:
+//                            depth 0..15 plus that innermost indent, not an
+//                            ancestor indent stack.
 //   [18..21] quoteDepth      open block-quote depth 0..15
 //   [22..25] listDepth       open list depth 0..15
 //   [26]     setextCand      previous leaf was a paragraph (next ---/=== is setext)

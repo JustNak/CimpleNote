@@ -101,6 +101,17 @@ void testBlockState()
     CHECK(g.fenceIndent() == 2);
     CHECK(g.quoteDepth() == 3);
     CHECK(g.listDepth() == 4);
+
+    BlockState lf = BlockState::none();
+    lf.setContentIndent(5);
+    lf.setListDepth(1);
+    lf.setFence('`', 3, 3);
+    CHECK(lf.kind() == BlockState::Kind::Fence);
+    CHECK(lf.contentIndent() == 5);
+    CHECK(lf.listDepth() == 1);
+    lf.clearFence();
+    CHECK(lf.contentIndent() == 5);
+    CHECK(lf.listDepth() == 1);
 }
 
 void testGoldens()
@@ -392,6 +403,10 @@ void testCheckerR1()
     CHECK(MarkdownEngine::renderHtml("[x](javascript&#x09;:alert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[x](java&#x73;cript:alert(1))").find("href=") == std::string::npos);
     CHECK(MarkdownEngine::renderHtml("[x](javascript&#58alert(1))").find("href=") == std::string::npos);
+    CHECK_HTML("[x](javascript&#9;:alert(1))", "<p>[x](javascript&amp;#9;:alert(1))</p>\n");
+    CHECK_HTML("[x](javascript&#x09;:alert(1))", "<p>[x](javascript&amp;#x09;:alert(1))</p>\n");
+    CHECK_HTML("[x](java&#x73;cript:alert(1))", "<p>[x](java&amp;#x73;cript:alert(1))</p>\n");
+    CHECK_HTML("[x](javascript&#58alert(1))", "<p>[x](javascript&amp;#58alert(1))</p>\n");
     CHECK_HTML("[ok](https://ex.com)", "<p><a href=\"https://ex.com\">ok</a></p>\n");
     CHECK_HTML("[ok](/rel)", "<p><a href=\"/rel\">ok</a></p>\n");
     CHECK_HTML("[ok](#frag)", "<p><a href=\"#frag\">ok</a></p>\n");
@@ -953,6 +968,96 @@ void testListQuoteSetextImage()
         const ScanResult atx = MarkdownEngine::scanLine("   # h", item.outState);
         CHECK(hasKind(atx.spans, SpanKind::Heading));
         CHECK(atx.outState.listDepth() == 1);
+    }
+
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(a.outState.listDepth() == 1);
+        const ScanResult b = MarkdownEngine::scanLine("- b", a.outState);
+        CHECK(b.outState.listDepth() == 1);
+        const ScanResult c = MarkdownEngine::scanLine("- c", b.outState);
+        CHECK(c.outState.listDepth() == 1);
+        CHECK(hasKind(c.spans, SpanKind::ListMarker));
+    }
+
+    CHECK_HTML("- a\n  - b\n  # h\n    code",
+               "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n\n<h1>h</h1>\n<p>    code</p>\n</li>\n</ul>\n");
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(a.outState.listDepth() == 1);
+        const ScanResult b = MarkdownEngine::scanLine("  - b", a.outState);
+        CHECK(b.outState.listDepth() == 2);
+        const ScanResult h = MarkdownEngine::scanLine("  # h", b.outState);
+        CHECK(hasKind(h.spans, SpanKind::Heading));
+        CHECK(h.outState.listDepth() == 1);
+        const ScanResult code = MarkdownEngine::scanLine("    code", h.outState);
+        CHECK(!hasKind(code.spans, SpanKind::CodeBlock));
+        CHECK(code.outState.kind() != BlockState::Kind::IndentedCode);
+        CHECK(code.outState.listDepth() == 1);
+    }
+
+    CHECK_HTML("- a\n  - b\n   # h",
+               "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n\n<h1>h</h1>\n</li>\n</ul>\n");
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        const ScanResult b = MarkdownEngine::scanLine("  - b", a.outState);
+        CHECK(b.outState.listDepth() == 2);
+        const ScanResult h = MarkdownEngine::scanLine("   # h", b.outState);
+        CHECK(hasKind(h.spans, SpanKind::Heading));
+        CHECK(h.outState.listDepth() == 1);
+    }
+
+    CHECK_HTML("- a\n  - b\n # h\n    code",
+               "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n<h1>h</h1>\n<pre><code>code\n</code></pre>\n");
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        const ScanResult b = MarkdownEngine::scanLine("  - b", a.outState);
+        const ScanResult h = MarkdownEngine::scanLine(" # h", b.outState);
+        CHECK(hasKind(h.spans, SpanKind::Heading));
+        CHECK(h.outState.listDepth() == 0);
+        const ScanResult code = MarkdownEngine::scanLine("    code", h.outState);
+        CHECK(hasKind(code.spans, SpanKind::CodeBlock));
+        CHECK(code.outState.kind() == BlockState::Kind::IndentedCode);
+        CHECK(code.outState.listDepth() == 0);
+    }
+
+    CHECK_HTML("- a\n   ```\nz\n   ```\n  # h",
+               "<ul>\n<li>a\n<pre><code>z\n</code></pre>\n\n<h1>h</h1>\n</li>\n</ul>\n");
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(a.outState.listDepth() == 1);
+        CHECK(a.outState.contentIndent() == 2);
+        const ScanResult op = MarkdownEngine::scanLine("   ```", a.outState);
+        CHECK(hasKind(op.spans, SpanKind::CodeBlock));
+        CHECK(op.outState.kind() == BlockState::Kind::Fence);
+        CHECK(op.outState.listDepth() == 1);
+        CHECK(op.outState.contentIndent() == 2);
+        const ScanResult body = MarkdownEngine::scanLine("z", op.outState);
+        CHECK(body.outState.kind() == BlockState::Kind::Fence);
+        const ScanResult cl = MarkdownEngine::scanLine("   ```", body.outState);
+        CHECK(cl.outState.kind() != BlockState::Kind::Fence);
+        CHECK(cl.outState.listDepth() == 1);
+        CHECK(cl.outState.contentIndent() == 2);
+        const ScanResult h = MarkdownEngine::scanLine("  # h", cl.outState);
+        CHECK(hasKind(h.spans, SpanKind::Heading));
+        CHECK(h.outState.listDepth() == 1);
+    }
+
+    CHECK_HTML("- a\nb\n===\n    code",
+               "<ul>\n<li>a<h1>b</h1>\n<p>    code</p>\n</li>\n</ul>\n");
+    {
+        const ScanResult a = MarkdownEngine::scanLine("- a", BlockState::none());
+        CHECK(a.outState.listDepth() == 1);
+        const ScanResult b = MarkdownEngine::scanLine("b", a.outState);
+        CHECK(b.outState.setextCandidate());
+        CHECK(b.outState.listDepth() == 1);
+        const ScanResult u = MarkdownEngine::scanLine("===", b.outState);
+        CHECK(hasKind(u.spans, SpanKind::Heading));
+        CHECK(u.outState.listDepth() == 1);
+        const ScanResult code = MarkdownEngine::scanLine("    code", u.outState);
+        CHECK(!hasKind(code.spans, SpanKind::CodeBlock));
+        CHECK(code.outState.kind() != BlockState::Kind::IndentedCode);
+        CHECK(code.outState.listDepth() == 1);
     }
 }
 
