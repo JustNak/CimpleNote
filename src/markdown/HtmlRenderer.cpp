@@ -569,17 +569,6 @@ std::string HtmlRenderer::render(std::string_view doc)
         if (list.ok && (indent < 4 || listDepth(st) > 0)) {
             finishTable();
             closePara(out, st);
-            const int wantDepth = 1 + [&]() {
-                int d = 0;
-                for (const Frame& f : st) {
-                    if (f.k == CK::Ul || f.k == CK::Ol) {
-                        if (list.markerIndent >= f.contentIndent) {
-                            ++d;
-                        }
-                    }
-                }
-                return d;
-            }();
             // Determine nesting from marker indent vs existing list content indents.
             int newDepth = 1;
             for (const Frame& f : st) {
@@ -587,7 +576,6 @@ std::string HtmlRenderer::render(std::string_view doc)
                     ++newDepth;
                 }
             }
-            (void)wantDepth;
             while (listDepth(st) > newDepth) {
                 closeList(out, st);
             }
@@ -603,7 +591,6 @@ std::string HtmlRenderer::render(std::string_view doc)
                 const CK want = list.ordered ? CK::Ol : CK::Ul;
                 if (innermost != nullptr && innermost->k != want) {
                     closeList(out, st);
-                    --newDepth;
                 } else {
                     closeItem(out, st);
                 }

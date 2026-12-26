@@ -679,6 +679,76 @@ void testCheckerR1()
     }
 }
 
+int countNeedle(std::string_view hay, std::string_view needle)
+{
+    int n = 0;
+    for (std::size_t p = 0; (p = hay.find(needle, p)) != std::string_view::npos; p += needle.size()) {
+        ++n;
+    }
+    return n;
+}
+
+void testScanPoolCapAndListSwitch()
+{
+    const std::string nestLinks = "[[[[[[[[[*x*](a) trailing](a)](a)](a)](a)](a)](a)](a)](a)";
+    const std::string nestStrong = "[[[[[[[[**[*x*](a) tail**](a)](a)](a)](a)](a)](a)](a)](a)";
+    CHECK(nestLinks.size() == 57);
+    CHECK(nestStrong.size() == 57);
+
+    const std::string nestLinksHtml =
+        "<p><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a "
+        "href=\"a\">[[*x*](a) trailing](a)</a></a></a></a></a></a></a></p>\n";
+    const std::string nestStrongHtml =
+        "<p><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a href=\"a\"><a "
+        "href=\"a\">[**[*x*](a) tail**](a)</a></a></a></a></a></a></a></p>\n";
+    CHECK_HTML(nestLinks, nestLinksHtml);
+    CHECK_HTML(nestStrong, nestStrongHtml);
+
+    const std::string gotLinks = MarkdownEngine::renderHtml(nestLinks);
+    const std::string gotStrong = MarkdownEngine::renderHtml(nestStrong);
+    CHECK(gotLinks.find("trailing") != std::string::npos);
+    CHECK(gotStrong.find("tail") != std::string::npos);
+    CHECK(countNeedle(gotLinks, "<a href=\"a\">") == countNeedle(gotLinks, "</a>"));
+    CHECK(countNeedle(gotStrong, "<a href=\"a\">") == countNeedle(gotStrong, "</a>"));
+    CHECK(gotLinks.find("<a href=\"a\">") != std::string::npos);
+    CHECK(gotStrong.find("<a href=\"a\">") != std::string::npos);
+    {
+        const ScanResult sl = MarkdownEngine::scanLine(nestLinks, BlockState::none());
+        CHECK(hasKind(sl.spans, SpanKind::Link));
+        const ScanResult ss = MarkdownEngine::scanLine(nestStrong, BlockState::none());
+        CHECK(hasKind(ss.spans, SpanKind::Link));
+    }
+
+    std::string deep;
+    deep.reserve(50000 * 5 + 8);
+    for (int i = 0; i < 50000; ++i) {
+        deep.push_back('[');
+    }
+    deep.push_back('x');
+    for (int i = 0; i < 50000; ++i) {
+        deep += "](a)";
+    }
+    const std::string deepHtml = MarkdownEngine::renderHtml(deep);
+    const ScanResult deepScan = MarkdownEngine::scanLine(deep, BlockState::none());
+    CHECK(!deepHtml.empty());
+    CHECK(deepHtml.find('x') != std::string::npos);
+    CHECK(countNeedle(deepHtml, "<a href=\"a\">") == countNeedle(deepHtml, "</a>"));
+    CHECK(countNeedle(deepHtml, "<a href=\"a\">") == 7);
+    CHECK(hasKind(deepScan.spans, SpanKind::Link));
+
+    CHECK_HTML("- a\n1. b", "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>\n");
+    CHECK_HTML("1. a\n- b", "<ol>\n<li>a</li>\n</ol>\n<ul>\n<li>b</li>\n</ul>\n");
+    const std::string nestedSwitch =
+        "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n\n<ol>\n<li>c</li>\n</ol>\n</li>\n</ul>\n";
+    CHECK_HTML("- a\n  - b\n  1. c", nestedSwitch);
+    CHECK(countNeedle(nestedSwitch, "<ul>") == countNeedle(nestedSwitch, "</ul>"));
+    CHECK(countNeedle(nestedSwitch, "<ol>") == countNeedle(nestedSwitch, "</ol>"));
+    CHECK(countNeedle(nestedSwitch, "<li>") == countNeedle(nestedSwitch, "</li>"));
+    const std::string switchHtml = MarkdownEngine::renderHtml("- a\n1. b");
+    CHECK(switchHtml.find("</ul>\n<li>") == std::string::npos);
+    CHECK(switchHtml.find("</ol>\n<li>") == std::string::npos);
+}
+
 } // namespace
 
 int main()
@@ -689,6 +759,7 @@ int main()
     testIncremental();
     testPathological();
     testCheckerR1();
+    testScanPoolCapAndListSwitch();
     testPerf();
     std::cout << "tst_markdown checks=" << g_checks << " fails=" << g_fails << '\n';
     if (g_fails != 0) {

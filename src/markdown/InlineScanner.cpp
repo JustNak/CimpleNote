@@ -627,15 +627,15 @@ bool hasMarkup(std::string_view s) noexcept
     return false;
 }
 
+// Eight thread-local slots. Active frames use pool[0]..pool[kMaxScanDepth-1]
+// only. scanHtml / appendSpansAt refuse depth >= kMaxScanDepth so two frames
+// never share a ScanData (clamping onto pool[7] aliased depth 7 with 8).
+constexpr int kScanPoolSize = 8;
+constexpr int kMaxScanDepth = 7;
+
 ScanData& scanPool(int depth)
 {
-    thread_local ScanData pool[8];
-    if (depth < 0) {
-        depth = 0;
-    }
-    if (depth > 7) {
-        depth = 7;
-    }
+    thread_local ScanData pool[kScanPoolSize];
     return pool[depth];
 }
 
@@ -803,6 +803,10 @@ void emitOneAtom(std::string& out, std::string_view text, const Atom& a, int dep
 
 void scanHtml(std::string& out, std::string_view text, int depth)
 {
+    if (depth >= kMaxScanDepth) {
+        InlineScanner::appendEscaped(out, text);
+        return;
+    }
     if (text.empty()) {
         return;
     }
@@ -898,14 +902,23 @@ void InlineScanner::appendHtml(std::string& out, std::string_view text)
 
 static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::uint32_t base, int depth)
 {
+    if (depth >= kMaxScanDepth) {
+        return;
+    }
     if (text.empty()) {
         return;
     }
     ScanData& d = scanPool(depth);
     prepare(text, d);
-    const std::vector<Atom> atoms = d.atoms;
+    std::vector<Atom> atoms = d.atoms;
     const std::vector<Pair> pairs = d.pairs;
+    if (atoms.size() > 1) {
+        std::sort(atoms.begin(), atoms.end(),
+                  [](const Atom& a, const Atom& b) { return a.start < b.start; });
+    }
+    std::uint32_t skipTo = 0;
     for (const Atom& a : atoms) {
+        const bool nested = a.start < skipTo;
         switch (a.kind) {
         case Atom::Kind::Escape:
             pushSpan(out, base, a.start, a.end, SpanKind::Escape);
@@ -921,20 +934,23 @@ static void appendSpansAt(std::vector<Span>& out, std::string_view text, std::ui
             break;
         case Atom::Kind::Link:
             pushSpan(out, base, a.start, a.end, SpanKind::Link);
-            if (a.innerEnd > a.innerStart) {
+            if (!nested && a.innerEnd > a.innerStart) {
                 appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
                               base + a.innerStart, depth + 1);
             }
             break;
         case Atom::Kind::Image:
             pushSpan(out, base, a.start, a.end, SpanKind::Image);
-            if (a.innerEnd > a.innerStart) {
+            if (!nested && a.innerEnd > a.innerStart) {
                 appendSpansAt(out, text.substr(a.innerStart, a.innerEnd - a.innerStart),
                               base + a.innerStart, depth + 1);
             }
             break;
         case Atom::Kind::None:
             break;
+        }
+        if (!nested && a.end > skipTo) {
+            skipTo = a.end;
         }
     }
     for (const Pair& p : pairs) {

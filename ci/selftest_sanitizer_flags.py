@@ -759,12 +759,6 @@ def main():
 
         binary = directory
         fixtures = []
-        app_only_dir, _ = write_expected_dir(
-            os.path.join(directory, "app-only-pins"),
-            {
-                "app.txt": "src/app/MainWindow.cpp\nsrc/app/main.cpp\ntests/tst_smoke.cpp\n",
-            },
-        )
         for name, tokens, expected, must_fail in build_cases(workspace, binary):
             path = write_db(directory, name, database(workspace, binary, tokens))
             fixtures.append((name, path, expected, must_fail))
