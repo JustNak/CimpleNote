@@ -33,7 +33,9 @@ QTabBar#tabBar::tab:hover:!selected {
 }
 
 QToolButton#menuButton,
-QToolButton#newTabButton {
+QToolButton#newTabButton,
+QToolButton#sidebarOpenButton,
+QToolButton#sidebarCloseButton {
     background: transparent;
     border: none;
     border-radius: 6px;
@@ -42,17 +44,23 @@ QToolButton#newTabButton {
 
 QToolButton#menuButton:hover,
 QToolButton#newTabButton:hover,
+QToolButton#sidebarOpenButton:hover,
+QToolButton#sidebarCloseButton:hover,
 QToolButton#menuButton:open {
     background: palette(light);
 }
 
 QToolButton#menuButton:pressed,
-QToolButton#newTabButton:pressed {
+QToolButton#newTabButton:pressed,
+QToolButton#sidebarOpenButton:pressed,
+QToolButton#sidebarCloseButton:pressed {
     background: palette(midlight);
 }
 
 QToolButton#menuButton:focus,
-QToolButton#newTabButton:focus {
+QToolButton#newTabButton:focus,
+QToolButton#sidebarOpenButton:focus,
+QToolButton#sidebarCloseButton:focus {
     background: palette(light);
     border: 1px solid palette(highlight);
     padding: 2px;
@@ -150,4 +158,25 @@ QToolTip {
 QPlainTextEdit#editor {
     border: none;
     color: palette(text);
+}
+
+QTextBrowser#markdownPreview {
+    border: none;
+    background: transparent;
+    color: palette(text);
+}
+
+QSplitter#editorSplitter {
+    padding: 0px;
+    margin: 0px;
+    border: none;
+}
+
+QSplitter#editorSplitter::handle {
+    background: palette(midlight);
+    width: 1px;
+    border: none;
+    margin: 0px;
+    padding: 0px;
+    image: none;
 }

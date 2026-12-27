@@ -1,12 +1,14 @@
 #include "MainWindow.h"
 #include "Theme.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QFont>
 #include <QImage>
 #include <QLatin1String>
 #include <QListWidget>
@@ -17,8 +19,11 @@
 #include <QString>
 #include <QTabBar>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QToolButton>
 #include <QWidget>
 
@@ -138,7 +143,9 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 
     const bool restoreHidden = !sidebar->isVisible();
     if (restoreHidden) {
-        QTest::mouseClick(menuButton, Qt::LeftButton);
+        auto *openButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+        QVERIFY(openButton != nullptr);
+        QTest::mouseClick(openButton, Qt::LeftButton);
         QCoreApplication::processEvents();
         QVERIFY(sidebar->isVisible());
     }
@@ -196,7 +203,7 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
-    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
+    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
     QVERIFY(hoverRow != nullptr);
     QTest::mouseMove(hoverRow, hoverRow->rect().center());
     QCoreApplication::processEvents();
@@ -221,7 +228,9 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
              qPrintable(QStringLiteral("frame left of sidebar %1 want %2")
                             .arg(leftOfSidebar.name(), frame.name())));
     if (restoreHidden) {
-        QTest::mouseClick(menuButton, Qt::LeftButton);
+        auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+        QVERIFY(closeButton != nullptr);
+        QTest::mouseClick(closeButton, Qt::LeftButton);
         QCoreApplication::processEvents();
         QVERIFY(!sidebar->isVisible());
     }
@@ -323,6 +332,7 @@ private slots:
     void paletteMatchesLockedTable_data();
     void paletteMatchesLockedTable();
     void liveSwitchKeepsDocumentAndIsFast();
+    void largeDocumentFormatsFollowTheme();
 };
 
 void ThemeTest::initTestCase()
@@ -366,6 +376,14 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY(editor->document()->isUndoAvailable());
     QTextDocument *document = editor->document();
     QVERIFY(document != nullptr);
+
+    auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
+    QVERIFY(previewAction != nullptr);
+    previewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    auto *preview = window.findChild<QWidget *>(QStringLiteral("markdownPreview"));
+    QVERIFY(preview != nullptr);
+    QVERIFY(preview->isVisible());
 
     Theme::apply(Qt::ColorScheme::Light);
     QCoreApplication::processEvents();
@@ -442,6 +460,55 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY2(lightNs < 50000000,
              qPrintable(QStringLiteral("Light theme switch took %1 ns").arg(lightNs)));
 #endif
+}
+
+void ThemeTest::largeDocumentFormatsFollowTheme()
+{
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    QString body = QStringLiteral("# Heading\n`code`\n");
+    body += QString(35000, QLatin1Char('x'));
+    editor->setPlainText(body);
+    QVERIFY(editor->document()->characterCount() > 35000);
+
+    Theme::apply(Qt::ColorScheme::Light);
+    QCoreApplication::processEvents();
+    Theme::apply(Qt::ColorScheme::Dark);
+    QCoreApplication::processEvents();
+
+    const QPalette dark = Theme::paletteFor(Qt::ColorScheme::Dark);
+    const QColor text = dark.color(QPalette::Active, QPalette::Text);
+    const QColor codeFill = dark.color(QPalette::Active, QPalette::AlternateBase);
+    QTextDocument *doc = editor->document();
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            const QTextBlock heading = doc->firstBlock();
+            const QTextBlock code = heading.isValid() ? heading.next() : QTextBlock();
+            if (!heading.isValid() || heading.layout() == nullptr || !code.isValid()
+                || code.layout() == nullptr) {
+                return false;
+            }
+            bool headingOk = false;
+            bool codeOk = false;
+            for (const QTextLayout::FormatRange &range : heading.layout()->formats()) {
+                if (range.format.fontWeight() >= QFont::DemiBold
+                    && range.format.foreground().color() == text) {
+                    headingOk = true;
+                }
+            }
+            for (const QTextLayout::FormatRange &range : code.layout()->formats()) {
+                if (range.format.background().color() == codeFill) {
+                    codeOk = true;
+                }
+            }
+            return headingOk && codeOk;
+        },
+        2000));
 }
 
 QTEST_MAIN(ThemeTest)

@@ -154,7 +154,7 @@ Assertions name the exact objectName, text, shortcut or path (team rule #8199). 
 - `grab()` PNG of the window per OS per scheme (6 PNGs) uploaded next to the a3 reference PNGs; Keel compares them by eye against this spec before the PR is accepted.
 - Manual checklist: `RISK-titlebar.md` (sha256 `d651848b`). CI does not tick those lines.
 
-## 10. U4 floating UI revision (Keel, 2026-12-26 ICT; §10.0 tweak 16:03 ICT) — supersedes the flat layout of PR #9 `11c02192`
+## 10. U4 floating UI revision (Keel, 2026-12-26 ICT; §10.0 tweak 16:03 ICT; §10.9 sidebar polish 2026-12-27 ICT) — supersedes the flat layout of PR #9 `11c02192`
 
 Status: merge of PR #9 is HELD. Rotanak reviewed the PR #9 screenshots and asked for "a cohesive, proper floating UI rather than the current flat topbar/sidebar cutout layout" (via Atlas, `ask-ivflv4`). Forge implemented that first §10 on PR #9 at `47185b6e` ("Float the sidebar and editor as 10px cards on a shared frame"). Rotanak then asked for the §10.0 tweak below: one unified frame that includes the sidebar, and a single lifted note card. This section is the spec for that revision. Where §10 conflicts with §1–§9 or with what PR #9 ships, §10 wins. Everything §10 does not mention stays as PR #9 ships it (behaviour, texts, shortcuts, tooltips, per-OS window flags, Linux frameless chrome, resize bands, close prompts). Forge copies this file, including §10, to `src/app/UI-SPEC.md` in the revision commit. The coder makes no design decisions; anything not covered here: stop and ask Keel via Atlas.
 
@@ -262,12 +262,14 @@ Landed at `47185b6e`, line 155 (active, clean branch):
 ```
 The null source rect draws the whole pixmap. `47185b6e` also added `hidpiTabGlyphNotCropped` to `tst_shell`, which checks all four quadrants of the glyph and skips unless the device pixel ratio is at least 1.5. Keep both lines and that test as they are; do not reintroduce a logical-sized source rect.
 
-### 10.7 U5b preview lock (Rotanak's pick, recorded via Atlas `ask-ivflv4`)
+### 10.7 U5b preview lock (Rotanak's pick via Atlas `ask-ivflv4`; details locked 2026-12-26 via Forge `ask-7w7h7g`)
 - U5b preview is a **split pane**: editor and live preview side by side **inside** `editorSurface`, editor on the left, preview on the right.
-- When the split is open, one quiet 1px vertical hairline in `surfaceBorder` separates the two panes. No gap, no second floating card, no shadow.
-- The preview toggle lives in the collapsible sidebar (one text row in the same style as the existing sidebar rows, with its shortcut hint) plus a keyboard shortcut, so the default editor view stays a single pane with no preview control in the top row. The shortcut works while the sidebar is collapsed.
-- The preview toggle shortcut key is not locked here. U5b proposes it to Keel via Atlas before shipping.
-- Split open or closed, `editorSurface` keeps the §10.1 insets, radius 10 and hairline.
+- **Split geometry:** Default **50/50** horizontal split using a zero-chrome `QSplitter` inside `editorSurface` (`handleWidth() == 1`, painted in `surfaceBorder` / `Midlight` hairline — no grip dots, no bevel, no gap, no second floating card, no shadow; draggable with 200px min width per pane). Split open or closed, `editorSurface` keeps the §10.1 insets, radius 10 and hairline.
+- **Widget & safety:** Use **`QTextBrowser`** (`QFrame::NoFrame`, `setOpenLinks(false)`) with `anchorClicked` opening only `http`/`https` URLs via `QDesktopServices::openUrl` (ignore `file://` and other schemes). Rejected: read-only `QTextEdit` (no native link cursor/activation), `QtWebEngine` (violates pure Qt Widgets / binary & RAM budgets).
+- **Styling:** Derive preview background, text, code-block fill (`AlternateBase`), blockquote/table/code hairlines (`Midlight`), and link color (`Link`) strictly from the active `QPalette` / `Theme` roles — zero hardcoded hex outside `Theme.cpp`, matching the editor's inner padding, and updating live on `QStyleHints::colorSchemeChanged` within the `< 16 ms` `tst_theme` budget.
+- **Debounce & fast-mode guard:** Debounce live preview HTML regeneration at **120 ms** (`QTimer` single-shot) on `textChanged` only while the preview pane is open; do **zero** preview work when closed. In fast mode (≥50 MB), disable live preview and show one quiet centered line (`Preview unavailable for large files`).
+- **Scroll:** **Independent scroll** in v1 (zero scroll-sync jank or anchor-mapping complexity).
+- **Sidebar row & shortcut:** The preview toggle lives in the collapsible sidebar as a single checkable row labeled **`Preview`** (active state uses `AlternateBase` per §10.3, never `Light`), with right-aligned shortcut hint **`Ctrl+Shift+M`** (`⇧⌘M` on macOS). Locked shortcut: **`QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M)`** (works while sidebar is collapsed; zero conflict with `Ctrl+Shift+P` command palettes, `Ctrl+Shift+V` paste-plain-text, or `Cmd+M` macOS minimize).
 
 ### 10.8 Verification gate for the revision (before Rotanak is asked to merge)
 - `tst_theme` < 16 ms per scheme switch, reported with numbers.
@@ -277,3 +279,29 @@ The null source rect draws the whole pixmap. `47185b6e` also added `hidpiTabGlyp
 - CI green on linux, windows, macos and sanitizers.
 - Screenshots of all four states, per OS (linux, windows, macos): light collapsed, light expanded, dark collapsed, dark expanded (12 PNGs), attached before merge. Keel compares them against §10 by eye.
 - `RISK-titlebar.md` manual checklist stays required per OS, ticked by Rotanak.
+
+### 10.9 Sidebar polish pass (Rotanak, 2026-12-27 ICT, via Atlas `ask-f4wrzs`) — supersedes §10.1/§10.2/§10.7/§10.8 where refined
+Status: follow-up polish on merged `U4` (`8abcc0a6`), sequenced by Forge alongside or right after `U5a`/`U5b` with zero churn. Where §10.9 conflicts with §10.1, §10.2, §10.7, or §10.8, §10.9 wins. Everything else in §10 stays locked: unified `frameBg` shell (topbar + sidebar), single lifted 10px-rounded `editorSurface` card (`surfaceBg` + 1px `Midlight` hairline), `AlternateBase` quiet sidebar row contrast, bare-stroke Lucide SVGs (zero tinted boxes or decorative pills), `tst_theme < 16 ms`, and all keyboard shortcuts active in both collapsed and expanded states.
+
+- **Collapsed state (minimal top-left chrome):**
+  - Replace the top-left hamburger `≡` toggle in `titleRow` with **`sidebarOpenButton`** (`objectName: sidebarOpenButton`, 24×24, radius 6, tooltip `Show sidebar`), rendering the bare-stroke 16px Lucide **`panel-left`** icon (`Icons::stroke`, `ButtonText`).
+  - Position matches §10.1: left edge x = **8** on Linux/Windows/macOS fullscreen (x = **78** on macOS windowed), 8px gap to tabs.
+  - Clicking `sidebarOpenButton` expands the sidebar and hides `sidebarOpenButton` so only one sidebar toggle is ever visible.
+- **Expanded sidebar header (single top row aligned cleanly with `titleRow`):**
+  - When expanded, the top row (`y = 0..36` Linux/Windows, `y = 0..32` macOS, same unified `frameBg` surface, no extra stacked header row) hosts the sidebar header directly above the 220px sidebar column (`x = 8..228`):
+    - **Top-left corner:** **`menuButton`** (`objectName: menuButton`, 24×24, radius 6, tooltip `Menu`), rendering the bare-stroke 16px Lucide **`menu`** (`≡`) icon. Left edge x = **8** on Linux/Windows/macOS fullscreen (x = **78** on macOS windowed, clearing native traffic lights). Clicking `menuButton` opens the app/File popup `QMenu` immediately (`InstantPopup`), left-aligned beneath `menuButton`, containing the six actions with native shortcut hints: `New tab`, `Open...`, `Save`, `Save As...`, `Close tab`, `Quit`.
+    - **Top-right corner:** **`sidebarCloseButton`** (`objectName: sidebarCloseButton`, 24×24, radius 6, tooltip `Hide sidebar`), rendering the bare-stroke 16px Lucide **`panel-left-close`** icon. Right edge x = **228** (aligned flush with the sidebar column's right edge; left edge x = 204). Clicking collapses the sidebar and restores `sidebarOpenButton`.
+  - While expanded, the tab strip (`tabBar` + `+` `newTabButton`) shifts to start at **x = 236** (aligned flush with `editorSurface`'s left edge `236`, 8px right of `sidebarCloseButton`).
+- **Sidebar body (note-focused, zero File-menu dump):**
+  - **Remove** the 6-row static File-menu dump (`sidebarNewTab`, `sidebarOpen`, `sidebarSave`, `sidebarSaveAs`, `sidebarCloseTab`, `sidebarQuit`) and `sidebarDivider` from the bottom of the sidebar. All six actions stay bound on `MainWindow` so every keyboard shortcut works whether the sidebar is collapsed or expanded, and are reachable by mouse through `menuButton` (`≡`).
+  - Sidebar body contains only:
+    1. `Open Notes` quiet heading (`11px`, `PlaceholderText`/`Disabled Text`).
+    2. `sidebarTabList` (flexible vertical stretch `1`, hover/selected fill `AlternateBase`, radius 6, rest `frameBg`).
+    3. **Compact `U5b` preview footer (when `U5b` is present):** one quiet checkable footer row (`objectName: sidebarPreviewRow`) pinned at the bottom of the sidebar (separated from `sidebarTabList` by an 8px gap or 1px `Midlight` hairline), labeled **`Preview`** with right-aligned shortcut hint **`Ctrl+Shift+M`** (`⇧⌘M` on macOS), active/hover fill `AlternateBase` (never `Light`). Keeps `sidebarTabList` clean and uncluttered.
+- **Rejected alternatives:**
+  - *Keeping the 6-row static File-menu dump in the sidebar:* clutters the writing sidebar with infrequent commands (`Quit`, `Save As...`) that belong in an on-demand popup menu and keyboard shortcuts.
+  - *Stacking a second 32–36px header row inside `sidebar` below `titleRow`:* wastes vertical space and breaks horizontal alignment with the tab bar.
+  - *Keeping both `panel-left` and `≡` visible in the collapsed top bar:* adds chrome to the minimal default editor view; shortcuts remain active while collapsed, and one click opens the sidebar with `≡` immediately top-left.
+  - *Leaving `sidebarOpenButton` visible while expanded:* creates duplicate, ambiguous toggle controls.
+- **Verification additions (extends §10.8, rule #8199):**
+  - `tst_shell` verifies: collapsed state shows `sidebarOpenButton` (`panel-left`, tooltip `Show sidebar`) and hides `menuButton`/`sidebarCloseButton`; expanded state hides `sidebarOpenButton`, shows `menuButton` (`≡`, tooltip `Menu`) at sidebar top-left and `sidebarCloseButton` (`panel-left-close`, tooltip `Hide sidebar`) at sidebar top-right (`x + width == 228`), aligns tab strip start with `editorSurface` left edge (`236`), and opens the 6-item File `QMenu` on `menuButton` click; none of the six removed static sidebar rows exist in `sidebar`; all six shortcuts still trigger while collapsed; `tst_theme < 16 ms` holds; 12 OS×scheme×state PNGs verified by eye before merge.

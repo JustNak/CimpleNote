@@ -2,8 +2,8 @@
 
 ## Lucide
 
-CimpleNote vendors the Lucide `menu`, `plus`, and `x` SVG icons from
-https://github.com/lucide-icons/lucide (ISC).
+CimpleNote vendors the Lucide `menu`, `plus`, `x`, `panel-left`, and
+`panel-left-close` SVG icons from https://github.com/lucide-icons/lucide (ISC).
 
 The ISC text is in `LICENSES/Lucide-ISC.txt`.
 

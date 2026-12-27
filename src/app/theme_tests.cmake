@@ -1,1 +1,1 @@
-cimplenote_add_qt_test(tst_theme tst_theme.cpp LIBRARIES cimplenote_window)
+cimplenote_add_qt_test(tst_theme tst_theme.cpp LIBRARIES cimplenote_window cimplenote_markdown)

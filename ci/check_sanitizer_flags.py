@@ -261,6 +261,21 @@ TU_SPEC = {
             "include/QtSvg",
         ],
     },
+    "src/app/MarkdownHighlighter.cpp": {
+        "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
+        "includes": [
+            ("binary", "src/app/cimplenote_window_autogen/include"),
+            ("source", "src/app"),
+        ],
+        "isystem": [
+            "include/QtWidgets",
+            "include",
+            "include/QtCore",
+            "mkspecs/linux-g++",
+            "include/QtGui",
+            "include/QtSvg",
+        ],
+    },
     "src/app/TabButton.cpp": {
         "defines": ["QT_CORE_LIB", "QT_GUI_LIB", "QT_SVG_LIB", "QT_WIDGETS_LIB"],
         "includes": [
@@ -419,6 +434,7 @@ def link_body(name, qt, module_archives=()):
                 resource_init,
                 qlib + "/libQt6Test.so.6.12.1",
                 "../src/app/libcimplenote_window.a",
+                "../src/markdown/libcimplenote_markdown.a",
                 qlib + "/libQt6Widgets.so.6.12.1",
                 qlib + "/libQt6Svg.so.6.12.1",
                 qlib + "/libQt6Gui.so.6.12.1",
@@ -430,6 +446,7 @@ def link_body(name, qt, module_archives=()):
             libs = [
                 resource_init,
                 "../src/app/libcimplenote_window.a",
+                "../src/markdown/libcimplenote_markdown.a",
                 qlib + "/libQt6Test.so.6.12.1",
                 qlib + "/libQt6Widgets.so.6.12.1",
                 qlib + "/libQt6Svg.so.6.12.1",
@@ -468,6 +485,7 @@ ARCHIVE_BODIES = [
         "CMakeFiles/cimplenote_window.dir/Theme.cpp.o",
         "CMakeFiles/cimplenote_window.dir/Icons.cpp.o",
         "CMakeFiles/cimplenote_window.dir/TabButton.cpp.o",
+        "CMakeFiles/cimplenote_window.dir/MarkdownHighlighter.cpp.o",
         "CMakeFiles/cimplenote_window.dir/.qt/rcc/qrc_cimplenote_resources.cpp.o",
     ],
     ["libcimplenote_window.a"],

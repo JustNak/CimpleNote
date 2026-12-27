@@ -109,6 +109,8 @@ add_library(cimplenote_window STATIC
     Icons.h
     TabButton.cpp
     TabButton.h
+    MarkdownHighlighter.cpp
+    MarkdownHighlighter.h
     "${CMAKE_SOURCE_DIR}/src/core/Document.h")
 target_include_directories(cimplenote_window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(cimplenote_window PUBLIC Qt6::Widgets PRIVATE Qt6::Svg)
@@ -119,6 +121,10 @@ set_source_files_properties(
 set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/resources/icons/x.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/x.svg")
 set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/panel-left.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/panel-left.svg")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/panel-left-close.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/panel-left-close.svg")
+set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/resources/style/app.qss" PROPERTIES QT_RESOURCE_ALIAS "style/app.qss")
 qt_add_resources(cimplenote_window cimplenote_resources
     PREFIX "/"
@@ -126,6 +132,8 @@ qt_add_resources(cimplenote_window cimplenote_resources
         "${CMAKE_SOURCE_DIR}/resources/icons/menu.svg"
         "${CMAKE_SOURCE_DIR}/resources/icons/plus.svg"
         "${CMAKE_SOURCE_DIR}/resources/icons/x.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/panel-left.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/panel-left-close.svg"
         "${CMAKE_SOURCE_DIR}/resources/style/app.qss")
 cimplenote_configure_target(cimplenote_window)
 
