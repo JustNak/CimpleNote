@@ -35,9 +35,12 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QAbstractTextDocumentLayout>
 #include <QTextBrowser>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <QTextFrame>
 #include <QTextLayout>
 #include <QTimer>
 #include <QStatusBar>
@@ -187,11 +190,90 @@ int countExactRgb(const QImage &image, const QColor &want)
     return hits;
 }
 
-QString previewChromeError(QTextBrowser *preview, Qt::ColorScheme scheme)
+QString previewInsetError(QTextBrowser *preview, QPlainTextEdit *editor, Qt::ColorScheme scheme)
 {
     Theme::apply(scheme);
     QTest::qWait(120);
     QCoreApplication::processEvents();
+    if (preview == nullptr) {
+        return QStringLiteral("FAIL markdownPreview is null");
+    }
+    QTextDocument *doc = preview->document();
+    if (doc == nullptr || doc->rootFrame() == nullptr || doc->documentLayout() == nullptr) {
+        return QStringLiteral("FAIL markdownPreview document is incomplete");
+    }
+    int wantLeft = 32;
+    int wantTop = 28;
+    if (editor != nullptr && editor->parentWidget() != nullptr
+        && editor->parentWidget()->layout() != nullptr) {
+        const QMargins pageMargins = editor->parentWidget()->layout()->contentsMargins();
+        wantLeft = pageMargins.left();
+        wantTop = pageMargins.top();
+    }
+    const QTextFrameFormat rootFormat = doc->rootFrame()->frameFormat();
+    if (qAbs(rootFormat.leftMargin() - wantLeft) > 2
+        || qAbs(rootFormat.topMargin() - wantTop) > 2) {
+        return QStringLiteral("FAIL preview root margin left=%1 top=%2 want left=%3 top=%4")
+            .arg(rootFormat.leftMargin())
+            .arg(rootFormat.topMargin())
+            .arg(wantLeft)
+            .arg(wantTop);
+    }
+    const QTextBlock first = doc->firstBlock();
+    if (!first.isValid()) {
+        return QStringLiteral("FAIL markdownPreview has no first block");
+    }
+    const QRectF blockRect = doc->documentLayout()->blockBoundingRect(first);
+    QTextCursor start(doc);
+    start.movePosition(QTextCursor::Start);
+    const QRect caret = preview->cursorRect(start);
+    if (blockRect.left() + 0.5 < wantLeft || blockRect.top() + 0.5 < wantTop) {
+        return QStringLiteral("FAIL preview first block rect x=%1 y=%2 want x>=%3 y>=%4")
+            .arg(blockRect.left())
+            .arg(blockRect.top())
+            .arg(wantLeft)
+            .arg(wantTop);
+    }
+    if (caret.x() < wantLeft || caret.y() < wantTop) {
+        return QStringLiteral("FAIL preview cursorRect x=%1 y=%2 want x>=%3 y>=%4")
+            .arg(caret.x())
+            .arg(caret.y())
+            .arg(wantLeft)
+            .arg(wantTop);
+    }
+    const QImage grab = preview->grab().toImage();
+    if (grab.isNull()) {
+        return QStringLiteral("FAIL markdownPreview grab is null");
+    }
+    const QPalette pal = Theme::paletteFor(scheme);
+    const QColor surface = Theme::surfaceBg(pal);
+    const QRgb target = surface.rgb();
+    const qreal dpr = qMax(grab.devicePixelRatio(), qreal(1));
+    const int x0 = qBound(0, qRound(4 * dpr), grab.width() - 1);
+    const int x1 = qBound(x0, qRound(24 * dpr), grab.width() - 1);
+    const int y0 = qBound(0, qRound(4 * dpr), grab.height() - 1);
+    const int y1 = qBound(y0, qRound(20 * dpr), grab.height() - 1);
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            if (grab.pixel(x, y) != target) {
+                return QStringLiteral(
+                           "FAIL preview inset strip x=%1 y=%2 got %3 want surfaceBg %4")
+                    .arg(x)
+                    .arg(y)
+                    .arg(QColor::fromRgba(grab.pixel(x, y)).name())
+                    .arg(surface.name());
+            }
+        }
+    }
+    return {};
+}
+
+QString previewChromeError(QTextBrowser *preview, QPlainTextEdit *editor, Qt::ColorScheme scheme)
+{
+    const QString inset = previewInsetError(preview, editor, scheme);
+    if (!inset.isEmpty()) {
+        return inset;
+    }
     const QImage grab = preview->grab().toImage();
     if (grab.isNull()) {
         return QStringLiteral("FAIL markdownPreview grab is null");
@@ -214,11 +296,14 @@ QString previewChromeError(QTextBrowser *preview, Qt::ColorScheme scheme)
     return {};
 }
 
-QString isolatedQuoteMidlightError(QTextBrowser *preview, Qt::ColorScheme scheme)
+QString isolatedQuoteMidlightError(QTextBrowser *preview,
+                                   QPlainTextEdit *editor,
+                                   Qt::ColorScheme scheme)
 {
-    Theme::apply(scheme);
-    QTest::qWait(120);
-    QCoreApplication::processEvents();
+    const QString inset = previewInsetError(preview, editor, scheme);
+    if (!inset.isEmpty()) {
+        return inset;
+    }
     const QImage grab = preview->grab().toImage();
     if (grab.isNull()) {
         return QStringLiteral("FAIL isolated blockquote grab is null");
@@ -1872,10 +1957,16 @@ void ShellTest::u5bSidebarAndPreview()
         "# heading\n\n`code`\n\n> quote\n\n| a | b |\n| --- | --- |\n| c | d |\n\n"
         "[link](https://example.com)\n"));
     QVERIFY(QTest::qWaitFor(
-        [&]() { return preview->toHtml().contains(QLatin1String("table")); }, 800));
-    const QString darkChrome = previewChromeError(preview, Qt::ColorScheme::Dark);
+        [&]() {
+            QTextDocument *pdoc = preview->document();
+            return pdoc != nullptr && pdoc->rootFrame() != nullptr
+                && !pdoc->rootFrame()->childFrames().isEmpty()
+                && preview->toPlainText().contains(QStringLiteral("heading"));
+        },
+        800));
+    const QString darkChrome = previewChromeError(preview, editor, Qt::ColorScheme::Dark);
     QVERIFY2(darkChrome.isEmpty(), qPrintable(darkChrome));
-    const QString lightChrome = previewChromeError(preview, Qt::ColorScheme::Light);
+    const QString lightChrome = previewChromeError(preview, editor, Qt::ColorScheme::Light);
     QVERIFY2(lightChrome.isEmpty(), qPrintable(lightChrome));
 
     editor->setPlainText(QStringLiteral("> quote\n"));
@@ -1885,9 +1976,9 @@ void ShellTest::u5bSidebarAndPreview()
                 && preview->toPlainText().contains(QStringLiteral("quote"));
         },
         800));
-    const QString darkQuote = isolatedQuoteMidlightError(preview, Qt::ColorScheme::Dark);
+    const QString darkQuote = isolatedQuoteMidlightError(preview, editor, Qt::ColorScheme::Dark);
     QVERIFY2(darkQuote.isEmpty(), qPrintable(darkQuote));
-    const QString lightQuote = isolatedQuoteMidlightError(preview, Qt::ColorScheme::Light);
+    const QString lightQuote = isolatedQuoteMidlightError(preview, editor, Qt::ColorScheme::Light);
     QVERIFY2(lightQuote.isEmpty(), qPrintable(lightQuote));
 
     QTemporaryDir dir;

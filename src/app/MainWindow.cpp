@@ -1204,6 +1204,10 @@ void MainWindow::applyPreviewSurfaceFill()
     if (root != nullptr) {
         QTextFrameFormat format = root->frameFormat();
         format.setBackground(bg);
+        format.setLeftMargin(32.0);
+        format.setRightMargin(32.0);
+        format.setTopMargin(28.0);
+        format.setBottomMargin(28.0);
         root->setFrameFormat(format);
         applyPreviewHairlines(root, midlight);
     }
@@ -1236,7 +1240,7 @@ QString MainWindow::previewStyleSheet() const
     css += bg;
     css += QStringLiteral(";color:");
     css += fg;
-    css += QStringLiteral(";margin:0;padding:28px 32px;font-family:sans-serif;}");
+    css += QStringLiteral(";margin:0;font-family:sans-serif;}");
     css += QStringLiteral("code,pre{background-color:");
     css += code;
     css += QStringLiteral(";}");
