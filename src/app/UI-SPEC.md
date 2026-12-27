@@ -401,3 +401,70 @@ Status: small PR on top of `main` `c602020cb5a67a7b0526d607c8fed1120363c045`. Th
   - Switching one live window from Light to Dark updates all three buttons to the Dark stroke without recreating the window.
   - `tst_theme` stays < 16 ms per scheme switch. All existing `tst_shell` checks pass unchanged.
 - **Gate before Rotanak is asked to merge:** independent fresh-context checker, 4/4 CI (linux, windows, macos, sanitizers), Lens review, and light and dark screenshots of both the collapsed and expanded sidebar.
+
+### 10.13 Tab close × placement (Rotanak, 2026-12-27 ICT, via Atlas `ask-q6gjny`)
+Status: its own small PR from `main` after PR #13 (§10.12) merges. Do not fold it into PR #13. Where §10.13 conflicts with §4, §10.13 wins. Everything §10.13 does not name stays as shipped.
+
+Cause on `c602020c`: `QTabBar#tabBar::tab` uses `padding: 0px 12px` with `min-width: 80px`, and the style places and centres the title and `TabButton`. On the `Untitled` tab in `u1012-screenshots/checker-099c17f4/pr13-light-collapsed.png` the painted pill is 104px wide (x 42 to 145), the title starts 19px in, and the × ink ends about 3px from the pill's right edge.
+
+- **Painted pill:** `pill = tabRect(i).adjusted(2, 4, -2, -4)`, radius 6. This is the same pill as today. Every inset below is measured from the edges of `pill`, on Linux, Windows and macOS alike.
+- **Layout inside `pill`, left to right:**
+  - Title origin: `pill.left() + 12`. The title is left-aligned on every tab, short or long, and never centred.
+  - Gap: **6** from the end of the title's advance width to the left edge of the `TabButton` slot.
+  - Slot: `TabButton` is 16×16 at `x = pill.right() + 1 - 8 - 16`, so its right edge is **8** from the pill's right edge. The × ink then ends about 12px from the pill's right edge, matching the 12px left inset.
+  - Vertical: `TabButton` y is `tabRect(i).top() + (tabRect(i).height() - 16) / 2`, which is 10 on Linux and Windows and 8 on macOS. The title stays vertically centred in `pill`.
+- **Tab width:** `tabRect` width = `clamp(titleWidth + 46, 80, 200)`, where 46 = 4 margins + 12 + 6 + 16 + 8. `titleWidth` is the horizontal advance of the full title in the 12px chrome font at weight 500, whether or not the tab is selected, so selecting, hovering or editing the dirty state never changes the width.
+  - Between 80 and 200 the gap is exactly 6.
+  - At the 80 minimum, the title stays at +12 and the slot stays 8 from the right, so any spare width sits in the gap.
+  - At the 200 maximum, the title is elided with `Qt::ElideRight` to fit `pill.width() - 42`, and the elided text ends at or before `slot.left() - 6`.
+- **Ownership:** `NoteTabBar` computes these rects itself and paints the pill and title from them. It places each `TabButton` at the slot rect after every tab layout. Do not rely on the style's `SE_TabBarTabText` or `SE_TabBarTabRightButton` rects. Remove the `padding`, `min-width` and `max-width` from `QTabBar#tabBar::tab`. Keep the current pill fills and title colours and weights: selected `Light` fill with `Text` at 500, hovered unselected `Light` fill with `Text`, inactive transparent with Disabled `Text` at 400. Drag reordering, scroll buttons and `tabButton(i, QTabBar::RightSide)` keep working.
+- **Unchanged:** `TabButton` painting, the × colour (`ButtonText`), the dirty disc in the same slot, the §6 marker states, and the §10.6 HiDPI fix.
+- **Rejected alternatives:**
+  - *Retuning the QSS padding:* the style still decides where the title and button go, and the `min-width` content box keeps stretching short tabs.
+  - *Moving the × next to a short title instead of anchoring it right:* the right inset would vary from tab to tab.
+  - *Dropping the 80px minimum:* Atlas asked to keep the min and max widths.
+- **Risks:** short tabs get narrower than today, because the effective minimum drops from 108 to the specified 80. Custom painting can break the look of a tab while it is dragged. What would change my mind: if Rotanak finds 80px tabs too cramped, raise the minimum rather than adding padding.
+- **Verification (`tst_shell`, rule #8199):** run on three tabs: a short title `Untitled`, a long title of 300 `W` characters, and a dirty tab titled `Notes for Monday`. For each, make it the active tab and grab the window.
+  - Find the painted pill by scanning the `Light` fill pixels inside `tabRect(i)`. Its rect equals `tabRect(i).adjusted(2, 4, -2, -4)` within 1px.
+  - `tabButton(i, QTabBar::RightSide)->geometry()` equals `QRect(pill.right() + 1 - 24, tabRect(i).top() + (tabRect(i).height() - 16) / 2, 16, 16)`, using the scanned pill.
+  - The leftmost title ink pixel is between `pill.left() + 12` and `pill.left() + 14` on all three tabs.
+  - For the short and dirty tabs, `tabRect(i).width()` equals `clamp(titleWidth + 46, 80, 200)`. When that width is above 80, the rightmost title ink pixel is between `slot.left() - 9` and `slot.left() - 6`.
+  - For the long tab, `tabRect(i).width() == 200` and no title ink pixel lies at or right of `slot.left() - 5`.
+  - A title `a` gives `tabRect` width 80, with the same title origin and slot position.
+  - The dirty tab has `markerState() == "disc"` and the same slot geometry as a clean tab.
+  - `tabRect(i)` and the `TabButton` geometry are identical before and after hovering the tab, toggling `isModified()`, and selecting another tab.
+  - `hidpiTabGlyphNotCropped`, `tabReorderKeepsStack` and the existing tab tests pass unchanged. `tst_theme` stays < 16 ms per scheme switch.
+- **Gate before Rotanak is asked to merge:** 4/4 CI (linux, windows, macos, sanitizers) and screenshots on Linux, Windows and macOS, in light and dark, of an active clean tab with the × visible and of a hovered tab.
+
+### 10.14 Even vertical spacing around the top bar (Rotanak, 2026-12-27 ICT, via Atlas `ask-i5623y`)
+Status: bundle into the §10.13 PR if that PR has not gone to its checker yet. Otherwise stack it as a small follow-up PR on top of §10.13. Base is `main` `62a5ebba8fef0d58bfb9b43b83a484a3a061b37d` (PR #13 merged). Where §10.14 conflicts with §10.0, §10.1 or §10.10, §10.14 wins. Everything §10.14 does not name stays as shipped.
+
+Cause on `62a5ebba`: the `contentRow` layout has `setContentsMargins(8, 4, 8, 8)`. The painted pill starts 4px below the window top and ends 4px above the bottom of `titleRow`, so the gap under the pill is 8px. Linux and Windows: pill y=4..31, `editorSurface` y=40. macOS: pill y=4..27, `editorSurface` y=36. Markup: `artifacts/request-10.14-topbar-gap.png`.
+
+- **Gap below `titleRow`:** **0**. The `contentRow` layout margins become `8, 0, 8, 8`.
+- **Visible spacing:** **4** above the painted pill and **4** below it, on every OS.
+  - Linux and Windows: pill y=4..31, content top y=**36**.
+  - macOS: pill y=4..27, content top y=**32**.
+- **Rects** in `shell` coordinates, `W`×`H`, with `top` = 36 on Linux and Windows and 32 on macOS, and `w` = the current sidebar width (default 220):
+
+| Element | x | y | width | height |
+|---|---|---|---|---|
+| `titleRow` | 0 | 0 | W | top |
+| `sidebar` (expanded) | 8 | top | w | H − top − 8 |
+| `sidebarResizeHandle` (expanded) | 8 + w | top | 8 | H − top − 8 |
+| `editorSurface`, sidebar expanded | 8 + w + 8 | top | W − w − 24 | H − top − 8 |
+| `editorSurface`, sidebar collapsed | 8 | top | W − 16 | H − top − 8 |
+
+- **States:** the same rects hold collapsed, expanded, maximized, full screen and on tilers. There is no per-state exception.
+- **Unchanged:** `titleRow` height, the pill geometry and the rest of §10.13, the vertical centre line, icons, window controls, the 8px left, right and bottom frame margins, the 8px sidebar-to-editor gap, the sidebar's inner layout margins `8, 12, 8, 12`, and the Linux resize bands.
+- **Rejected alternatives:**
+  - *Moving the pill down 2px inside `titleRow`:* this breaks the centre line shared with the icons and window controls, and invalidates §10.13's vertical geometry.
+  - *Raising the space above the pill to 8px:* this makes the top bar taller and wastes the space Atlas asked to recover.
+- **Risks:** the 24px toolbar buttons now sit 6px (Linux/Windows) or 4px (macOS) above `editorSurface`, so their hover fill is closer to the card. What would change my mind: if Rotanak finds that too tight, increase both pill gaps equally rather than restoring the gap below `titleRow`.
+- **Verification (`tst_shell`, rule #8199):**
+  - `assertFloatingGeometry` compares each whole rect with `QCOMPARE`, using the literal `top` for the OS (32 on macOS, 36 elsewhere) and the table above. `assertSidebarFlush` does the same for `sidebarResizeHandle`. The `contentRow` layout margins equal `QMargins(8, 0, 8, 8)`.
+  - In `assertActiveTabPill`, for light and dark, scan the `Light` fill of the active pill as today. `above = first` and `below = editorSurface top in shell coordinates − (last + 1)`. Both are 4 within 1px, and `qAbs(above − below) <= 1`. The §10.13 pill `tabRect(i).adjusted(2, 4, -2, -4)` mapped to `shell` has `top() == 4` and `bottom() + 1 + 4 == top`.
+  - Run the rect checks collapsed and expanded in the normal window, after `showMaximized()` with `isMaximized()` true, and after `showFullScreen()` with `isFullScreen()` true. On Linux also run them in the existing Hyprland tiler case, after showing that window.
+  - The no-divider scans in `tst_shell` (`assertNoTitleRowDivider`) and `tst_theme` currently read y = `titleRow->height()`, which is now the `editorSurface` hairline. Move that scan to y = `titleRow->height() - 1` over the same x range. Also scan y = `titleRow->height()` from x = 8 up to `editorSurface`'s left edge when expanded. Keep the `hits < 4` limit on each scan.
+  - All §10.13 assertions and the existing pill checks pass unchanged. `tst_theme` stays < 16 ms per scheme switch.
+- **Gate before Rotanak is asked to merge:** 4/4 CI (linux, windows, macos, sanitizers) and 12 screenshots covering Linux, Windows and macOS, light and dark, collapsed and expanded.

@@ -176,6 +176,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_shell_dark.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -378,6 +382,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_shell_dark.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 
@@ -550,6 +558,10 @@ jobs:
             ${{ github.workspace }}/artifacts/tst_shell_dark.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_light.png
             ${{ github.workspace }}/artifacts/tst_shell_sidebar_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_active_dark.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_light.png
+            ${{ github.workspace }}/artifacts/tst_shell_tab_hover_dark.png
             ${{ github.workspace }}/artifacts/linkage.txt
           if-no-files-found: error
 

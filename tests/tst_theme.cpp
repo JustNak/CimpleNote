@@ -154,7 +154,7 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
         const qreal dpr = image.devicePixelRatio();
         const QColor mid = palette.color(QPalette::Mid);
         const QColor midlight = palette.color(QPalette::Midlight);
-        const int y = titleRow->mapTo(&window, QPoint(0, titleRow->height())).y();
+        const int y = titleRow->mapTo(&window, QPoint(0, titleRow->height() - 1)).y();
         int hits = 0;
         const int x1 = qMax(9, window.width() - 8);
         for (int x = 8; x < x1; ++x) {
@@ -192,6 +192,29 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
         QTest::mouseClick(openButton, Qt::LeftButton);
         QCoreApplication::processEvents();
         QVERIFY(sidebar->isVisible());
+    }
+    {
+        const QImage image = window.grab().toImage();
+        QVERIFY2(!image.isNull(), "FAIL grab for expanded titleRow divider scan");
+        const qreal dpr = image.devicePixelRatio();
+        const QColor mid = palette.color(QPalette::Mid);
+        const QColor midlight = palette.color(QPalette::Midlight);
+        const int y = titleRow->mapTo(&window, QPoint(0, titleRow->height())).y();
+        int hits = 0;
+        const int x0 = 8;
+        const int x1 = surface->mapTo(&window, QPoint(0, 0)).x();
+        QVERIFY2(x1 > x0, "FAIL expanded divider scan x range is empty");
+        for (int x = x0; x < x1; ++x) {
+            const int px = qBound(0, qRound(static_cast<qreal>(x) * dpr), image.width() - 1);
+            const int py = qBound(0, qRound(static_cast<qreal>(y) * dpr), image.height() - 1);
+            const QColor pixel = image.pixelColor(px, py);
+            if (colorNear(pixel, mid, 8) || colorNear(pixel, midlight, 8)) {
+                ++hits;
+            }
+        }
+        QVERIFY2(hits < 4,
+                 qPrintable(QStringLiteral("expanded Mid/Midlight line under titleRow hits=%1")
+                                .arg(hits)));
     }
     const int sideMidY = qMax(12, sidebar->height() / 2);
     const QColor sidebarPx = sampleWindowPixel(window, sidebar, QPoint(4, sideMidY));
