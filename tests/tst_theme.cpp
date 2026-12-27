@@ -10,8 +10,10 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QImage>
+#include <QKeySequence>
 #include <QLatin1String>
 #include <QListWidget>
+#include <QListWidgetItem>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPoint>
@@ -203,19 +205,54 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
-    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
-    QVERIFY(hoverRow != nullptr);
-    QTest::mouseMove(hoverRow, hoverRow->rect().center());
+    const int savedTabCount = tabBar->count();
+    const int savedTabIndex = tabBar->currentIndex();
+    QPlainTextEdit *savedEditor = nullptr;
+    const QList<QPlainTextEdit *> editors =
+        window.findChildren<QPlainTextEdit *>(QStringLiteral("editor"));
+    for (QPlainTextEdit *one : editors) {
+        if (one != nullptr && one->isVisible()) {
+            savedEditor = one;
+            break;
+        }
+    }
+    QVERIFY(savedEditor != nullptr);
+    auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
+    QVERIFY(newTabButton != nullptr);
+    const bool addedTab = list->count() < 2;
+    if (addedTab) {
+        QTest::mouseClick(newTabButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+    }
+    QVERIFY(list->count() >= 2);
+    QListWidgetItem *hoverItem = nullptr;
+    for (int i = 0; i < list->count(); ++i) {
+        QListWidgetItem *item = list->item(i);
+        if (item != nullptr && item != list->currentItem()) {
+            hoverItem = item;
+            break;
+        }
+    }
+    QVERIFY(hoverItem != nullptr);
+    QVERIFY(hoverItem != list->currentItem());
+    const QRect hoverRect = list->visualItemRect(hoverItem);
+    QVERIFY(hoverRect.isValid());
+    const QPoint empty(hoverRect.x() + 4, hoverRect.center().y());
+    QTest::mouseMove(drag, QPoint(qMax(4, drag->width() / 2), qMax(4, drag->height() / 2)));
     QCoreApplication::processEvents();
-    const QImage hoverGrab = hoverRow->grab().toImage();
-    QVERIFY2(!hoverGrab.isNull(), "FAIL sidebar hover row grab");
-    const qreal hoverDpr = hoverGrab.devicePixelRatio();
-    const int hx = qBound(0, qRound(static_cast<qreal>(hoverRow->width() / 2) * hoverDpr), hoverGrab.width() - 1);
-    const int hy = qBound(0, qRound(static_cast<qreal>(hoverRow->height() / 2) * hoverDpr), hoverGrab.height() - 1);
-    const QColor hoverPx = hoverGrab.pixelColor(hx, hy);
-    QVERIFY2(colorNear(hoverPx, rowFill, 8),
-             qPrintable(QStringLiteral("hovered sidebar row %1 want AlternateBase %2")
-                            .arg(hoverPx.name(), rowFill.name())));
+    const QColor beforeHover = sampleWindowPixel(window, list->viewport(), empty);
+    QVERIFY(beforeHover != rowFill);
+    QTest::mouseMove(list->viewport(), empty);
+    QCoreApplication::processEvents();
+    const QColor hoverPx = sampleWindowPixel(window, list->viewport(), empty);
+    QCOMPARE(hoverPx, rowFill);
+    if (addedTab) {
+        QTest::keySequence(&window, QKeySequence(Qt::CTRL | Qt::Key_W));
+        QCoreApplication::processEvents();
+    }
+    QCOMPARE(tabBar->count(), savedTabCount);
+    QCOMPARE(tabBar->currentIndex(), savedTabIndex);
+    QVERIFY(savedEditor->isVisible());
     QCOMPARE(sidebar->mapTo(&window, QPoint(0, 0)).x(), 8);
     QCOMPARE(surface->mapTo(&window, QPoint(0, 0)).x(), 236);
 #ifndef Q_OS_MACOS
@@ -366,6 +403,11 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
 
     QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
     QVERIFY(editor != nullptr);
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar != nullptr);
+    const int originalTabIndex = tabBar->currentIndex();
+    const int originalTabCount = tabBar->count();
+    QVERIFY(editor->isVisible());
 
     editor->insertPlainText(QStringLiteral("theme switch"));
     QTextCursor cursor = editor->textCursor();
@@ -389,6 +431,9 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_theme_light.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Light);
+    QCOMPARE(tabBar->currentIndex(), originalTabIndex);
+    QCOMPARE(tabBar->count(), originalTabCount);
+    QVERIFY(editor->isVisible());
 
     QElapsedTimer timer;
     timer.start();
@@ -412,8 +457,14 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QCOMPARE(editor->textCursor().position(), 5);
     QCOMPARE(editor->document(), document);
     QCoreApplication::processEvents();
+    QCOMPARE(tabBar->currentIndex(), originalTabIndex);
+    QCOMPARE(tabBar->count(), originalTabCount);
+    QVERIFY(editor->isVisible());
     saveGrab(window, QStringLiteral("tst_theme_dark.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Dark);
+    QCOMPARE(tabBar->currentIndex(), originalTabIndex);
+    QCOMPARE(tabBar->count(), originalTabCount);
+    QVERIFY(editor->isVisible());
 
     timer.restart();
     Theme::apply(Qt::ColorScheme::Light);
