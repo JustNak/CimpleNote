@@ -5,6 +5,8 @@
 #include <QSyntaxHighlighter>
 #include <QTextCharFormat>
 
+#include <QtGlobal>
+
 class MarkdownHighlighter : public QSyntaxHighlighter
 {
     Q_OBJECT
@@ -21,8 +23,10 @@ protected:
 
 private:
     void rebuildFormats(const QPalette &palette);
+    void scheduleRehighlightChunk(int position, quint64 generation);
 
     bool m_enabled = true;
+    quint64 m_rehighlightGeneration = 0;
     QTextCharFormat m_heading;
     QTextCharFormat m_emphasis;
     QTextCharFormat m_strong;

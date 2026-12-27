@@ -1715,6 +1715,14 @@ void ShellTest::u5bSidebarAndPreview()
 
     QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("file:///tmp/note.md"))));
     QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("javascript:alert(1)"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("http:foo"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("http://"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("//attacker/share"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("\\\\server\\share"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("FILE:///etc/passwd"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("JavaScript:alert(1)"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("ms-msdt:foo"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("data:text/html,hi"))));
     QVERIFY(window.previewAllowsUrl(QUrl(QStringLiteral("http://example.com"))));
     QVERIFY(window.previewAllowsUrl(QUrl(QStringLiteral("https://example.com"))));
     window.openPreviewAnchor(QUrl(QStringLiteral("file:///tmp/note.md")));
@@ -1765,7 +1773,17 @@ void ShellTest::u5bSidebarAndPreview()
     QCoreApplication::processEvents();
     QVERIFY(previewAction->isChecked());
     QVERIFY(preview->isVisible());
+    QCOMPARE(window.minimumWidth(), 648);
+    window.resize(window.minimumWidth(), 400);
+    QCoreApplication::processEvents();
+    const QList<int> minSizes = splitter->sizes();
+    QCOMPARE(minSizes.size(), 2);
+    QVERIFY2(minSizes.at(0) >= 200,
+             qPrintable(QStringLiteral("editor pane %1 px at min width").arg(minSizes.at(0))));
+    QVERIFY2(minSizes.at(1) >= 200,
+             qPrintable(QStringLiteral("preview pane %1 px at min width").arg(minSizes.at(1))));
     collapseSidebar(window);
+    QCOMPARE(window.minimumWidth(), 640);
     QVERIFY(preview->isVisible());
 
     auto *highlighter = window.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
@@ -1797,22 +1815,47 @@ void ShellTest::u5bSidebarAndPreview()
             == Document::fastThresholdBytes());
     file.close();
 
-    MainWindow fastWindow;
-    QString error;
-    QVERIFY2(fastWindow.loadFromPath(path, &error), qPrintable(error));
-    QVERIFY(!fastWindow.highlightingEnabled());
-    auto *fastHighlighter =
-        fastWindow.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
-    QVERIFY(fastHighlighter != nullptr);
-    QVERIFY(!fastHighlighter->isEnabled());
-    auto *fastPreviewAction = fastWindow.findChild<QAction *>(QStringLiteral("previewAction"));
-    auto *fastPreview = fastWindow.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
-    QVERIFY(fastPreviewAction != nullptr);
-    QVERIFY(fastPreview != nullptr);
-    fastPreviewAction->setChecked(true);
-    QCoreApplication::processEvents();
-    QVERIFY(!fastPreview->isHidden());
-    QVERIFY(fastPreview->toPlainText().contains(QStringLiteral("Preview unavailable for large files")));
+    {
+        MainWindow fastWindow;
+        QString error;
+        QVERIFY2(fastWindow.loadFromPath(path, &error), qPrintable(error));
+        QVERIFY(!fastWindow.highlightingEnabled());
+        auto *fastHighlighter =
+            fastWindow.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
+        QVERIFY(fastHighlighter != nullptr);
+        QVERIFY(!fastHighlighter->isEnabled());
+        auto *fastPreviewAction = fastWindow.findChild<QAction *>(QStringLiteral("previewAction"));
+        auto *fastPreview = fastWindow.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
+        QVERIFY(fastPreviewAction != nullptr);
+        QVERIFY(fastPreview != nullptr);
+        fastPreviewAction->setChecked(true);
+        QCoreApplication::processEvents();
+        QVERIFY(!fastPreview->isHidden());
+        QVERIFY(fastPreview->toPlainText().contains(QStringLiteral("Preview unavailable for large files")));
+    }
+
+    {
+        MainWindow pasteWindow;
+        auto *pasteEditor = pasteWindow.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+        QVERIFY(pasteEditor != nullptr);
+        pasteEditor->setPlainText(QString(static_cast<qsizetype>(Document::fastThresholdBytes()),
+                                          QLatin1Char('x')));
+        QCoreApplication::processEvents();
+        QVERIFY(!pasteWindow.highlightingEnabled());
+        auto *pasteHighlighter =
+            pasteWindow.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
+        QVERIFY(pasteHighlighter != nullptr);
+        QVERIFY(!pasteHighlighter->isEnabled());
+        auto *pastePreviewAction = pasteWindow.findChild<QAction *>(QStringLiteral("previewAction"));
+        auto *pastePreview = pasteWindow.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
+        QVERIFY(pastePreviewAction != nullptr);
+        QVERIFY(pastePreview != nullptr);
+        pastePreviewAction->setChecked(true);
+        QCoreApplication::processEvents();
+        QVERIFY(!pastePreview->isHidden());
+        QVERIFY(pastePreview->toPlainText().contains(
+            QStringLiteral("Preview unavailable for large files")));
+    }
 }
 
 QTEST_MAIN(ShellTest)

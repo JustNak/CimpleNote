@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QFont>
 #include <QImage>
 #include <QLatin1String>
 #include <QListWidget>
@@ -18,8 +19,11 @@
 #include <QString>
 #include <QTabBar>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QToolButton>
 #include <QWidget>
 
@@ -328,6 +332,7 @@ private slots:
     void paletteMatchesLockedTable_data();
     void paletteMatchesLockedTable();
     void liveSwitchKeepsDocumentAndIsFast();
+    void largeDocumentFormatsFollowTheme();
 };
 
 void ThemeTest::initTestCase()
@@ -455,6 +460,55 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY2(lightNs < 50000000,
              qPrintable(QStringLiteral("Light theme switch took %1 ns").arg(lightNs)));
 #endif
+}
+
+void ThemeTest::largeDocumentFormatsFollowTheme()
+{
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(editor != nullptr);
+    QString body = QStringLiteral("# Heading\n`code`\n");
+    body += QString(35000, QLatin1Char('x'));
+    editor->setPlainText(body);
+    QVERIFY(editor->document()->characterCount() > 35000);
+
+    Theme::apply(Qt::ColorScheme::Light);
+    QCoreApplication::processEvents();
+    Theme::apply(Qt::ColorScheme::Dark);
+    QCoreApplication::processEvents();
+
+    const QPalette dark = Theme::paletteFor(Qt::ColorScheme::Dark);
+    const QColor text = dark.color(QPalette::Active, QPalette::Text);
+    const QColor codeFill = dark.color(QPalette::Active, QPalette::AlternateBase);
+    QTextDocument *doc = editor->document();
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            const QTextBlock heading = doc->firstBlock();
+            const QTextBlock code = heading.isValid() ? heading.next() : QTextBlock();
+            if (!heading.isValid() || heading.layout() == nullptr || !code.isValid()
+                || code.layout() == nullptr) {
+                return false;
+            }
+            bool headingOk = false;
+            bool codeOk = false;
+            for (const QTextLayout::FormatRange &range : heading.layout()->formats()) {
+                if (range.format.fontWeight() >= QFont::DemiBold
+                    && range.format.foreground().color() == text) {
+                    headingOk = true;
+                }
+            }
+            for (const QTextLayout::FormatRange &range : code.layout()->formats()) {
+                if (range.format.background().color() == codeFill) {
+                    codeOk = true;
+                }
+            }
+            return headingOk && codeOk;
+        },
+        2000));
 }
 
 QTEST_MAIN(ThemeTest)

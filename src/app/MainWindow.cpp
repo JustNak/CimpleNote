@@ -51,6 +51,7 @@
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTimer>
+#include <QVariant>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -286,6 +287,21 @@ protected:
     QSplitterHandle *createHandle() override
     {
         return new EditorSplitterHandle(orientation(), this);
+    }
+};
+
+class SafePreviewBrowser : public QTextBrowser
+{
+public:
+    explicit SafePreviewBrowser(QWidget *parent = nullptr)
+        : QTextBrowser(parent)
+    {
+        setSearchPaths({});
+    }
+
+    QVariant loadResource(int, const QUrl &) override
+    {
+        return {};
     }
 };
 
@@ -865,14 +881,15 @@ void MainWindow::setupShell()
     m_editorStack = new QStackedWidget(m_splitter);
     m_editorStack->setObjectName(QStringLiteral("editorStack"));
     m_editorStack->setAutoFillBackground(false);
-    m_preview = new QTextBrowser(m_splitter);
+    m_preview = new SafePreviewBrowser(m_splitter);
     m_preview->setObjectName(QStringLiteral("markdownPreview"));
     m_preview->setFrameShape(QFrame::NoFrame);
     m_preview->setOpenLinks(false);
     m_preview->setOpenExternalLinks(false);
+    m_preview->setSearchPaths({});
     m_preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_preview->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_preview->document()->setDocumentMargin(14);
+    m_preview->document()->setDocumentMargin(0);
     m_preview->setVisible(false);
     m_splitter->addWidget(m_editorStack);
     m_splitter->addWidget(m_preview);
@@ -1037,6 +1054,18 @@ void MainWindow::setSidebarVisible(bool visible)
     }
     m_sidebar->setVisible(visible);
     syncTitleChrome();
+    updateMinimumWindowWidth();
+}
+
+void MainWindow::updateMinimumWindowWidth()
+{
+    const bool sidebarOpen = m_sidebar != nullptr && m_sidebar->isVisible();
+    const bool previewOpen = m_preview != nullptr && !m_preview->isHidden();
+    if (sidebarOpen && previewOpen) {
+        setMinimumWidth(648);
+    } else {
+        setMinimumWidth(640);
+    }
 }
 
 void MainWindow::syncTitleChrome()
@@ -1079,6 +1108,7 @@ void MainWindow::setPreviewVisible(bool visible)
         const int total = qMax(0, m_splitter->width());
         m_splitter->setSizes({total, 0});
     }
+    updateMinimumWindowWidth();
 }
 
 void MainWindow::renderPreview()
@@ -1475,8 +1505,11 @@ int MainWindow::undoLimit() const
 
 bool MainWindow::highlightingEnabled() const
 {
-    Document *document = currentDocument();
-    return document != nullptr && document->highlightingEnabled();
+    const int index = currentIndex();
+    if (index < 0) {
+        return false;
+    }
+    return !tabIsFast(index);
 }
 
 QString MainWindow::documentPath() const
@@ -1490,26 +1523,9 @@ void MainWindow::applyEditorPolicy(int index)
     if (index < 0 || index >= m_tabs.size()) {
         return;
     }
-    QPlainTextEdit *editor = m_tabs[index].editor;
-    Document *document = m_tabs[index].document;
-    MarkdownHighlighter *highlighter = m_tabs[index].highlighter;
-    QTextDocument *doc = editor->document();
+    QTextDocument *doc = m_tabs[index].editor->document();
     doc->setMaximumBlockCount(0);
-    if (highlighter != nullptr) {
-        highlighter->setEnabled(document->highlightingEnabled());
-    }
-    if (document->sizeMode() == Document::SizeMode::Fast) {
-        editor->setUndoRedoEnabled(false);
-        doc->setUndoRedoEnabled(false);
-        doc->clearUndoRedoStacks();
-        editor->setProperty("sizeModeNotice", document->sizeModeNotice());
-        editor->setStatusTip(document->sizeModeNotice());
-    } else {
-        editor->setUndoRedoEnabled(true);
-        doc->setUndoRedoEnabled(true);
-        editor->setProperty("sizeModeNotice", QString());
-        editor->setStatusTip(QString());
-    }
+    syncFastMode(index);
     if (index == currentIndex() && m_preview != nullptr && !m_preview->isHidden()) {
         if (m_previewTimer != nullptr) {
             m_previewTimer->stop();
@@ -1651,10 +1667,18 @@ void MainWindow::onEditorTextChanged()
         return;
     }
     updateTabTitle(index);
+    syncFastMode(index);
     if (index == currentIndex()) {
         updateWindowTitle();
-        if (m_preview != nullptr && !m_preview->isHidden() && m_previewTimer != nullptr) {
-            m_previewTimer->start();
+        if (m_preview != nullptr && !m_preview->isHidden()) {
+            if (tabIsFast(index)) {
+                if (m_previewTimer != nullptr) {
+                    m_previewTimer->stop();
+                }
+                renderPreview();
+            } else if (m_previewTimer != nullptr) {
+                m_previewTimer->start();
+            }
         }
     }
 }
@@ -1775,14 +1799,64 @@ bool MainWindow::tabIsEmptyUntitled(int index) const
         && !session.editor->document()->isModified();
 }
 
+bool MainWindow::tabIsFast(int index) const
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return false;
+    }
+    const TabSession &session = m_tabs[index];
+    if (session.document != nullptr
+        && session.document->sizeMode() == Document::SizeMode::Fast) {
+        return true;
+    }
+    if (session.editor != nullptr && session.editor->document() != nullptr
+        && static_cast<qint64>(session.editor->document()->characterCount())
+            >= Document::fastThresholdBytes()) {
+        return true;
+    }
+    return false;
+}
+
 bool MainWindow::currentTabIsFast() const
 {
-    Document *document = currentDocument();
-    return document != nullptr && document->sizeMode() == Document::SizeMode::Fast;
+    return tabIsFast(currentIndex());
+}
+
+void MainWindow::syncFastMode(int index)
+{
+    if (index < 0 || index >= m_tabs.size()) {
+        return;
+    }
+    QPlainTextEdit *editor = m_tabs[index].editor;
+    Document *document = m_tabs[index].document;
+    MarkdownHighlighter *highlighter = m_tabs[index].highlighter;
+    if (editor == nullptr || document == nullptr) {
+        return;
+    }
+    QTextDocument *doc = editor->document();
+    const bool fast = tabIsFast(index);
+    if (highlighter != nullptr) {
+        highlighter->setEnabled(!fast);
+    }
+    if (fast) {
+        editor->setUndoRedoEnabled(false);
+        doc->setUndoRedoEnabled(false);
+        doc->clearUndoRedoStacks();
+        editor->setProperty("sizeModeNotice", document->sizeModeNotice());
+        editor->setStatusTip(document->sizeModeNotice());
+    } else {
+        editor->setUndoRedoEnabled(true);
+        doc->setUndoRedoEnabled(true);
+        editor->setProperty("sizeModeNotice", QString());
+        editor->setStatusTip(QString());
+    }
 }
 
 bool MainWindow::previewAllowsUrl(const QUrl &url) const
 {
+    if (!url.isValid() || url.isRelative() || url.host().isEmpty()) {
+        return false;
+    }
     const QString scheme = url.scheme();
     return scheme == QLatin1String("http") || scheme == QLatin1String("https");
 }

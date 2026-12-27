@@ -4,34 +4,32 @@
 
 #include <QFont>
 #include <QString>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTimer>
 
 #include <cstdint>
 #include <string_view>
 
 namespace {
 
-int utf16Offset(const QString &text, const QByteArray &utf8, std::uint32_t byteOffset)
+constexpr int kMaxHighlightLineBytes = 32768;
+constexpr int kSyncRehighlightChars = 65536;
+constexpr int kSyncRehighlightBlocks = 256;
+constexpr int kRehighlightChunkBlocks = 64;
+
+int utf8SequenceWidth(unsigned char lead)
 {
-    if (byteOffset == 0) {
-        return 0;
+    if (lead < 0x80u) {
+        return 1;
     }
-    const qsizetype utf8Size = utf8.size();
-    if (byteOffset >= static_cast<std::uint32_t>(utf8Size)) {
-        return static_cast<int>(text.size());
+    if (lead < 0xE0u) {
+        return 2;
     }
-    bool ascii = true;
-    for (qsizetype i = 0; i < utf8Size; ++i) {
-        if (static_cast<unsigned char>(utf8.at(i)) >= 128u) {
-            ascii = false;
-            break;
-        }
+    if (lead < 0xF0u) {
+        return 3;
     }
-    if (ascii) {
-        return static_cast<int>(byteOffset);
-    }
-    return static_cast<int>(
-        QString::fromUtf8(utf8.constData(), static_cast<int>(byteOffset)).size());
+    return 4;
 }
 
 } // namespace
@@ -49,6 +47,7 @@ void MarkdownHighlighter::setEnabled(bool enabled)
         return;
     }
     m_enabled = enabled;
+    ++m_rehighlightGeneration;
     if (document() != nullptr) {
         rehighlight();
     }
@@ -62,16 +61,51 @@ bool MarkdownHighlighter::isEnabled() const
 void MarkdownHighlighter::applyPalette(const QPalette &palette)
 {
     rebuildFormats(palette);
+    ++m_rehighlightGeneration;
     QTextDocument *doc = document();
     if (!m_enabled || doc == nullptr || doc->isEmpty()) {
         return;
     }
-    // Huge documents re-scan on the next edit; skip a full rehighlight storm
-    // so theme switch stays inside the tst_theme budget.
-    if (doc->characterCount() > 32768) {
+    const int chars = doc->characterCount();
+    const int blocks = doc->blockCount();
+    if (chars <= kSyncRehighlightChars || blocks <= kSyncRehighlightBlocks) {
+        rehighlight();
         return;
     }
-    rehighlight();
+    const quint64 generation = m_rehighlightGeneration;
+    QTextBlock block = doc->firstBlock();
+    int done = 0;
+    while (block.isValid() && done < kRehighlightChunkBlocks) {
+        rehighlightBlock(block);
+        block = block.next();
+        ++done;
+    }
+    if (block.isValid()) {
+        scheduleRehighlightChunk(block.position(), generation);
+    }
+}
+
+void MarkdownHighlighter::scheduleRehighlightChunk(int position, quint64 generation)
+{
+    QTimer::singleShot(0, this, [this, position, generation]() {
+        if (generation != m_rehighlightGeneration || !m_enabled) {
+            return;
+        }
+        QTextDocument *doc = document();
+        if (doc == nullptr) {
+            return;
+        }
+        QTextBlock block = doc->findBlock(position);
+        int done = 0;
+        while (block.isValid() && done < kRehighlightChunkBlocks) {
+            rehighlightBlock(block);
+            block = block.next();
+            ++done;
+        }
+        if (block.isValid()) {
+            scheduleRehighlightChunk(block.position(), generation);
+        }
+    });
 }
 
 void MarkdownHighlighter::rebuildFormats(const QPalette &palette)
@@ -149,6 +183,11 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     }
 
     const QByteArray utf8 = text.toUtf8();
+    if (utf8.size() > kMaxHighlightLineBytes) {
+        setCurrentBlockState(previousBlockState());
+        return;
+    }
+
     const cimplenote::BlockState inState =
         cimplenote::BlockState::fromInt(previousBlockState());
     const cimplenote::ScanResult result = cimplenote::MarkdownEngine::scanLine(
@@ -196,13 +235,44 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
         return nullptr;
     };
 
+    const bool isAscii = utf8.size() == text.size();
+    qsizetype bytePos = 0;
+    int utf16Pos = 0;
+    auto utf16Offset = [&](std::uint32_t byteOffset) -> int {
+        if (byteOffset == 0) {
+            return 0;
+        }
+        const qsizetype utf8Size = utf8.size();
+        if (byteOffset >= static_cast<std::uint32_t>(utf8Size)) {
+            return static_cast<int>(text.size());
+        }
+        if (isAscii) {
+            return static_cast<int>(byteOffset);
+        }
+        if (static_cast<std::uint32_t>(bytePos) > byteOffset) {
+            bytePos = 0;
+            utf16Pos = 0;
+        }
+        while (bytePos < utf8Size && static_cast<std::uint32_t>(bytePos) < byteOffset) {
+            const int width = utf8SequenceWidth(static_cast<unsigned char>(utf8.at(bytePos)));
+            if (bytePos + width > utf8Size) {
+                ++bytePos;
+                ++utf16Pos;
+                break;
+            }
+            bytePos += width;
+            utf16Pos += (width == 4) ? 2 : 1;
+        }
+        return utf16Pos;
+    };
+
     for (const cimplenote::Span &span : result.spans) {
         const QTextCharFormat *format = formatFor(span.kind);
         if (format == nullptr || span.length == 0) {
             continue;
         }
-        const int start = utf16Offset(text, utf8, span.start);
-        const int end = utf16Offset(text, utf8, span.start + span.length);
+        const int start = utf16Offset(span.start);
+        const int end = utf16Offset(span.start + span.length);
         if (end > start) {
             setFormat(start, end - start, *format);
         }

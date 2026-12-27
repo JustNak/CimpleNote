@@ -67,6 +67,7 @@ private:
     void applyIcons();
     void setSidebarVisible(bool visible);
     void syncTitleChrome();
+    void updateMinimumWindowWidth();
     void setPreviewVisible(bool visible);
     void renderPreview();
     void applyPreviewDocument();
@@ -103,7 +104,9 @@ private:
     QByteArray editorBytes(int index) const;
     QString noteTitle(int index) const;
     bool tabIsEmptyUntitled(int index) const;
+    bool tabIsFast(int index) const;
     bool currentTabIsFast() const;
+    void syncFastMode(int index);
     LinuxDesktop detectLinuxDesktop() const;
 
     QWidget *m_shell = nullptr;
