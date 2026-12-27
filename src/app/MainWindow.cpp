@@ -17,7 +17,6 @@
 #include <QColor>
 #include <QCursor>
 #include <QDesktopServices>
-#include <QEnterEvent>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -472,137 +471,6 @@ protected:
     }
 };
 
-class FileActionRow : public QWidget
-{
-public:
-    FileActionRow(QAction *action, QWidget *parent)
-        : QWidget(parent)
-        , m_action(action)
-    {
-        setAttribute(Qt::WA_Hover, true);
-        setCursor(Qt::PointingHandCursor);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        auto *row = new QHBoxLayout(this);
-        row->setContentsMargins(10, 6, 10, 6);
-        row->setSpacing(8);
-        m_label = new QLabel(this);
-        m_shortcut = new QLabel(this);
-        m_label->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        m_shortcut->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        m_shortcut->setObjectName(QStringLiteral("sidebarPreviewShortcut"));
-        m_shortcut->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_shortcut->setAutoFillBackground(false);
-        applyChrome();
-        row->addWidget(m_label, 1);
-        row->addWidget(m_shortcut, 0);
-        syncFromAction();
-        if (m_action != nullptr) {
-            connect(m_action, &QAction::changed, this, [this]() { syncFromAction(); });
-        }
-    }
-
-    QSize sizeHint() const override
-    {
-        return QSize(204, 28);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        const bool checked = m_action != nullptr && m_action->isChecked();
-        if ((!m_hover && !checked) || !isEnabled()) {
-            return;
-        }
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(Theme::sidebarRowBg(palette()));
-        painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 1.0, -2.0, -1.0), 6.0, 6.0);
-    }
-
-    void enterEvent(QEnterEvent *event) override
-    {
-        QWidget::enterEvent(event);
-        m_hover = true;
-        update();
-    }
-
-    void leaveEvent(QEvent *event) override
-    {
-        QWidget::leaveEvent(event);
-        m_hover = false;
-        update();
-    }
-
-    void changeEvent(QEvent *event) override
-    {
-        QWidget::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange
-            || event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange) {
-            applyChrome();
-            syncFromAction();
-        }
-    }
-
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())
-            && m_action != nullptr && m_action->isEnabled()) {
-            m_action->trigger();
-            event->accept();
-            return;
-        }
-        QWidget::mouseReleaseEvent(event);
-    }
-
-private:
-    void applyChrome()
-    {
-        QFont labelFont = QApplication::font();
-        labelFont.setPixelSize(12);
-        labelFont.setWeight(QFont::Normal);
-        m_label->setFont(labelFont);
-        m_label->setForegroundRole(QPalette::ButtonText);
-
-        QFont hintFont = QApplication::font();
-        hintFont.setPixelSize(11);
-        hintFont.setWeight(QFont::Normal);
-        m_shortcut->setFont(hintFont);
-        const QPalette pal = palette();
-        const QColor placeholder = pal.color(QPalette::Active, QPalette::PlaceholderText);
-        const QColor buttonText = pal.color(QPalette::Active, QPalette::ButtonText);
-        if (!placeholder.isValid() || placeholder == buttonText) {
-            m_shortcut->setForegroundRole(QPalette::NoRole);
-            QPalette muted = pal;
-            const QColor disabledButton = pal.color(QPalette::Disabled, QPalette::ButtonText);
-            muted.setColor(QPalette::Active, QPalette::WindowText, disabledButton);
-            muted.setColor(QPalette::Inactive, QPalette::WindowText, disabledButton);
-            muted.setColor(QPalette::Active, QPalette::Text, disabledButton);
-            muted.setColor(QPalette::Inactive, QPalette::Text, disabledButton);
-            m_shortcut->setPalette(muted);
-        } else {
-            m_shortcut->setForegroundRole(QPalette::PlaceholderText);
-        }
-    }
-
-    void syncFromAction()
-    {
-        if (m_action == nullptr) {
-            return;
-        }
-        m_label->setText(m_action->text());
-        m_shortcut->setText(m_action->shortcut().toString(QKeySequence::NativeText));
-        setEnabled(m_action->isEnabled());
-        applyChrome();
-        update();
-    }
-
-    QAction *m_action = nullptr;
-    QLabel *m_label = nullptr;
-    QLabel *m_shortcut = nullptr;
-    bool m_hover = false;
-};
-
 class SidebarTabDelegate : public QStyledItemDelegate
 {
 public:
@@ -1000,7 +868,6 @@ void MainWindow::setupShell()
 
     m_sidebarOpenButton = new QToolButton(titleRow);
     m_sidebarOpenButton->setObjectName(QStringLiteral("sidebarOpenButton"));
-    m_sidebarOpenButton->setToolTip(QStringLiteral("Show sidebar"));
     m_sidebarOpenButton->setAutoRaise(true);
     m_sidebarOpenButton->setFocusPolicy(Qt::TabFocus);
     m_sidebarOpenButton->setFixedSize(24, 24);
@@ -1032,7 +899,6 @@ void MainWindow::setupShell()
 
     m_sidebarCloseButton = new QToolButton(titleRow);
     m_sidebarCloseButton->setObjectName(QStringLiteral("sidebarCloseButton"));
-    m_sidebarCloseButton->setToolTip(QStringLiteral("Hide sidebar"));
     m_sidebarCloseButton->setAutoRaise(true);
     m_sidebarCloseButton->setFocusPolicy(Qt::TabFocus);
     m_sidebarCloseButton->setFixedSize(24, 24);
@@ -1100,7 +966,6 @@ void MainWindow::setupShell()
     m_sidebarList->viewport()->setAutoFillBackground(false);
     m_sidebarList->setItemDelegate(new SidebarTabDelegate(m_sidebarList));
     sidebarLayout->addWidget(m_sidebarList, 1);
-    sidebarLayout->addSpacing(8);
     connect(m_sidebarList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item == nullptr || m_tabBar == nullptr) {
             return;
@@ -1271,6 +1136,20 @@ void MainWindow::setupActions()
     addAction(m_previewAction);
     connect(m_previewAction, &QAction::toggled, this, [this](bool on) { setPreviewVisible(on); });
 
+    auto *toggleSidebarAction = new QAction(this);
+    toggleSidebarAction->setObjectName(QStringLiteral("toggleSidebarAction"));
+    toggleSidebarAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+    toggleSidebarAction->setShortcutContext(Qt::WindowShortcut);
+    toggleSidebarAction->setAutoRepeat(false);
+    addAction(toggleSidebarAction);
+    connect(toggleSidebarAction, &QAction::triggered, this, [this]() {
+        setSidebarVisible(m_sidebar->isHidden());
+    });
+    const QString toggleTip =
+        toggleSidebarAction->shortcut().toString(QKeySequence::NativeText);
+    m_sidebarOpenButton->setToolTip(QStringLiteral("Expand Sidebar ") + toggleTip);
+    m_sidebarCloseButton->setToolTip(QStringLiteral("Collapse Sidebar ") + toggleTip);
+
     auto *next = new QAction(this);
     next->setObjectName(QStringLiteral("nextTabAction"));
     next->setShortcut(QKeySequence::NextChild);
@@ -1286,21 +1165,6 @@ void MainWindow::setupActions()
     connect(previous, &QAction::triggered, this, [this]() { previousTab(); });
 
     m_saveAction->setEnabled(false);
-    setupSidebarActions();
-}
-
-void MainWindow::setupSidebarActions()
-{
-    if (m_sidebar == nullptr || m_previewAction == nullptr) {
-        return;
-    }
-    auto *layout = qobject_cast<QVBoxLayout *>(m_sidebar->layout());
-    if (layout == nullptr) {
-        return;
-    }
-    auto *row = new FileActionRow(m_previewAction, m_sidebar);
-    row->setObjectName(QStringLiteral("sidebarPreviewRow"));
-    layout->addWidget(row);
 }
 
 void MainWindow::setSidebarVisible(bool visible)

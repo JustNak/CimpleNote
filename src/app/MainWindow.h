@@ -64,7 +64,6 @@ private:
     void setupWindowChrome();
     void setupShell();
     void setupActions();
-    void setupSidebarActions();
     void setupLinuxControls(QHBoxLayout *row);
     void applyIcons();
     void setSidebarVisible(bool visible);

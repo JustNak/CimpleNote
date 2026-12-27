@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QLatin1String>
 #include <QListWidget>
+#include <QListWidgetItem>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPoint>
@@ -203,19 +204,32 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
-    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
-    QVERIFY(hoverRow != nullptr);
-    QTest::mouseMove(hoverRow, hoverRow->rect().center());
+    auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
+    QVERIFY(newTabButton != nullptr);
+    if (list->count() < 2) {
+        QTest::mouseClick(newTabButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+    }
+    QVERIFY(list->count() >= 2);
+    QListWidgetItem *hoverItem = nullptr;
+    for (int i = 0; i < list->count(); ++i) {
+        QListWidgetItem *item = list->item(i);
+        if (item != nullptr && item != list->currentItem()) {
+            hoverItem = item;
+            break;
+        }
+    }
+    QVERIFY(hoverItem != nullptr);
+    QVERIFY(hoverItem != list->currentItem());
+    const QRect hoverRect = list->visualItemRect(hoverItem);
+    QVERIFY(hoverRect.isValid());
+    const QPoint empty(hoverRect.x() + 4, hoverRect.center().y());
+    QTest::mouseMove(list->viewport(), QPoint(0, 0));
     QCoreApplication::processEvents();
-    const QImage hoverGrab = hoverRow->grab().toImage();
-    QVERIFY2(!hoverGrab.isNull(), "FAIL sidebar hover row grab");
-    const qreal hoverDpr = hoverGrab.devicePixelRatio();
-    const int hx = qBound(0, qRound(static_cast<qreal>(hoverRow->width() / 2) * hoverDpr), hoverGrab.width() - 1);
-    const int hy = qBound(0, qRound(static_cast<qreal>(hoverRow->height() / 2) * hoverDpr), hoverGrab.height() - 1);
-    const QColor hoverPx = hoverGrab.pixelColor(hx, hy);
-    QVERIFY2(colorNear(hoverPx, rowFill, 8),
-             qPrintable(QStringLiteral("hovered sidebar row %1 want AlternateBase %2")
-                            .arg(hoverPx.name(), rowFill.name())));
+    QTest::mouseMove(list->viewport(), empty);
+    QCoreApplication::processEvents();
+    const QColor hoverPx = sampleWindowPixel(window, list->viewport(), empty);
+    QCOMPARE(hoverPx, rowFill);
     QCOMPARE(sidebar->mapTo(&window, QPoint(0, 0)).x(), 8);
     QCOMPARE(surface->mapTo(&window, QPoint(0, 0)).x(), 236);
 #ifndef Q_OS_MACOS

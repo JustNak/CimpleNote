@@ -339,3 +339,40 @@ Status: bundled 4-item polish PR following PR #10 (`U5b` + §10.9). Full 4/4 CI 
 - **Verification additions (rule #8199):**
   - `tst_shell` verifies: (1) `sidebarTabList` rows render non-null leading Lucide icons (`file-text` for untitled/`.txt`, `file-code` for `.md`), contain no leading `•`, and show the trailing dirty indicator only when `isModified()` without replacing the icon; (2) `QTextBrowser` default font has `pixelSize() == 14` and stylesheet uses `14px` body size (no `pt`); (3) `sidebarPreviewShortcut` uses 11px and muted palette role (`PlaceholderText` / `Disabled ButtonText`, strictly distinct from `ButtonText`); (4) `sidebarResizeHandle` is hidden when collapsed, visible in the 8px gap with `Qt::SplitHCursor` when expanded, drags `sidebar` width between `180` and `maxW`, re-clamps on window resize / preview toggle, preserves width across collapse/expand, and keeps `sidebarCloseButton` flush right (`8 + w`) and tab strip aligned with `editorSurface` (`8 + w + 8`).
   - Full 4/4 CI (linux, windows, macos, sanitizers) + screenshots showing `.txt`/`.md`/modified sidebar rows, muted `Preview` shortcut hint, 14px split preview, and resized sidebar + Lens review.
+
+### 10.11 Sidebar toggle shortcut and preview-row removal (Rotanak, 2026-12-27 ICT, via Atlas `ask-5xqerf`)
+Status: small PR on top of `main` `2f292ae6ef2af7e6fe2a6040bf427b0c7376652f` (PR #11). Where §10.11 conflicts with §10.7, §10.9 or §10.10, §10.11 wins. Everything §10.11 does not name stays as `2f292ae6` ships it.
+
+1. **Remove the sidebar preview row.**
+   - Delete `sidebarPreviewRow` and `sidebarPreviewShortcut` entirely, together with their only implementation (`FileActionRow`, `MainWindow::setupSidebarActions()`), the `QWidget#sidebar QLabel#sidebarPreviewShortcut` rule in `resources/style/app.qss`, and the `sidebarLayout->addSpacing(8)` gap that sat above the row.
+   - The sidebar body is now exactly `sidebarHeading` (`Open Notes`) and `sidebarTabList`. `sidebarTabList` takes the freed height and ends at the existing 12px bottom layout margin.
+   - `previewAction` stays on `MainWindow` unchanged: checkable, `QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M)`, `Qt::WindowShortcut`, added with `addAction`. All §10.7 preview behaviour stays.
+   - No replacement button, row, icon or menu item for Preview. `appMenu` keeps exactly the §7 items.
+   - `kSidebarMinWidth` stays **180**. The §10.10 resize bounds stay unchanged.
+2. **Sidebar toggle shortcut: `Ctrl+\` (Linux, Windows) / `⌘\` (macOS).**
+   - One `QAction` named `toggleSidebarAction` (`objectName: toggleSidebarAction`), parented to `MainWindow`, shortcut `QKeySequence(Qt::CTRL | Qt::Key_Backslash)`, context `Qt::WindowShortcut`, added with `addAction`, `setAutoRepeat(false)`. Not in `appMenu`.
+   - Triggering it calls `setSidebarVisible(sidebar->isHidden())`, the same path both buttons use, so chrome, resize handle, saved width and minimum window width update identically. It does not move keyboard focus and inserts no text into the editor.
+   - Do not attach it with `QToolButton::setDefaultAction`; that would overwrite the button tooltips.
+3. **Tooltips.**
+   - `sidebarOpenButton`: `Expand Sidebar ` followed by `toggleSidebarAction->shortcut().toString(QKeySequence::NativeText)`.
+   - `sidebarCloseButton`: `Collapse Sidebar ` followed by the same string.
+   - One space between the label and the shortcut, no parentheses. Build both from the action's shortcut, never a hand-written string. Expected: `Expand Sidebar Ctrl+\` and `Collapse Sidebar Ctrl+\` on Linux and Windows; `Expand Sidebar ⌘\` and `Collapse Sidebar ⌘\` on macOS.
+- **Rejected alternatives:**
+  - *`Ctrl+B` / `⌘B`:* the common bold shortcut, which a Markdown editor should leave free.
+  - *`Ctrl+Shift+B`, `Ctrl+Alt+S` and other chords:* harder to reach than the preferred single-modifier key, and `Ctrl+Alt` is AltGr on many layouts.
+  - *macOS-style `⌃⌘S`:* differs per OS and has no matching default on Linux or Windows.
+  - *Moving Preview into `appMenu` or the title row:* Rotanak asked for no replacement control.
+- **Risks:** on keyboard layouts where `\` needs AltGr or Option, this shortcut may be awkward or unreachable. The two buttons remain the fallback. What would change my mind: reports that `Ctrl+\` fails on a layout Rotanak uses, in which case add a second binding to the same action rather than replacing this one.
+- **Verification (`tst_shell`, real `QTest` input, rule #8199):**
+  - `window.findChild<QObject *>(QStringLiteral("sidebarPreviewRow")) == nullptr` and `window.findChild<QObject *>(QStringLiteral("sidebarPreviewShortcut")) == nullptr`, both collapsed and expanded.
+  - `sidebar->layout()->count() == 2`, item 0 is `sidebarHeading`, item 1 is `sidebarTabList`. Expanded, `sidebarTabList->geometry().bottom() + 1 == sidebar->height() - 12`.
+  - `previewAction` is non-null, `window.actions().contains(previewAction)`, `previewAction->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M)`. `QTest::keySequence` on the focused `editor` with that key opens and then closes `markdownPreview`, once with the sidebar collapsed and once expanded.
+  - `appMenu->actions()` is exactly `New tab`, `Open…`, `Save`, `Save As…`, separator, `Close tab`, `Quit`, and contains neither `previewAction` nor `toggleSidebarAction`.
+  - `toggleSidebarAction` is non-null, `window.actions().contains(toggleSidebarAction)`, `toggleSidebarAction->shortcuts() == QList<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_Backslash)}`, `shortcutContext() == Qt::WindowShortcut`, `autoRepeat() == false`. No other `QAction` in the window has that sequence in its `shortcuts()`.
+  - With focus in `editor` and the sidebar collapsed, `QTest::keySequence(editor, QKeySequence(Qt::CTRL | Qt::Key_Backslash))` makes `sidebar`, `sidebarCloseButton` and `sidebarResizeHandle` visible and hides `sidebarOpenButton`. A second press hides `sidebar`, `sidebarCloseButton` and `sidebarResizeHandle` and shows `sidebarOpenButton`. `editor->toPlainText()` is unchanged and `editor` keeps focus across both presses. After dragging the sidebar to 260, toggling closed and open with the shortcut restores `sidebar->width() == 260`.
+  - `sidebarOpenButton->toolTip()` equals `QStringLiteral("Expand Sidebar ") + QKeySequence(Qt::CTRL | Qt::Key_Backslash).toString(QKeySequence::NativeText)`, and `sidebarCloseButton->toolTip()` equals `QStringLiteral("Collapse Sidebar ") +` the same. Also pin the literal per OS: `Expand Sidebar Ctrl+\` / `Collapse Sidebar Ctrl+\` on Linux and Windows, `Expand Sidebar ⌘\` / `Collapse Sidebar ⌘\` on macOS.
+  - Replace the old `Show sidebar` and `Hide sidebar` tooltip assertions with the ones above. Replace the `sidebarPreviewRow` click in the preview test with the `Ctrl+Shift+M` key press and keep every assertion after it. Delete `sidebarShortcutText` and `assertPreviewShortcutMuted`.
+  - The hover checks in `tst_shell` and `tst_theme` that sampled `sidebarPreviewRow` move to a non-selected `sidebarTabList` row: create a second tab, `QTest::mouseMove` onto the non-current row, and assert a pixel in that row's empty area equals `AlternateBase`. Do not drop the hover check.
+  - Dragging `sidebarResizeHandle` fully left still stops at `sidebar->width() == 180`.
+  - `tst_theme` < 16 ms per scheme switch.
+- **Gate before Rotanak is asked to merge:** independent fresh-context checker, 4/4 CI (linux, windows, macos, sanitizers), Lens review, and screenshots of the expanded sidebar without the preview row plus both tooltips shown on screen. The tooltip shots must include the tooltip window itself, which a plain `window.grab()` leaves out.
