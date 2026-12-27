@@ -452,6 +452,11 @@ public:
         setMouseTracking(true);
     }
 
+    QSize minimumSizeHint() const override
+    {
+        return QSize(80, titleRowHeight());
+    }
+
 protected:
     QSize tabSizeHint(int index) const override
     {
@@ -1020,6 +1025,7 @@ void MainWindow::setupShell()
     m_sidebarHeaderGap = new QWidget(titleRow);
     m_sidebarHeaderGap->setObjectName(QStringLiteral("sidebarHeaderGap"));
     m_sidebarHeaderGap->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_sidebarHeaderGap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_sidebarHeaderGap->setFixedWidth(180);
     m_sidebarHeaderGap->setVisible(false);
     row->addWidget(m_sidebarHeaderGap);
@@ -1634,6 +1640,7 @@ void MainWindow::applyTitleRowInsets()
         const int w = m_sidebar != nullptr ? m_sidebar->width() : kSidebarDefaultWidth;
         m_sidebarHeaderGap->setFixedWidth(qMax(0, 8 + w - 24 - left - 24));
     }
+    row->activate();
 }
 
 void MainWindow::updateResizeFrame()
