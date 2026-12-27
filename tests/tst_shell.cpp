@@ -624,9 +624,24 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar != nullptr);
+    const int savedTabCount = tabBar->count();
+    const int savedTabIndex = tabBar->currentIndex();
+    QPlainTextEdit *savedEditor = nullptr;
+    const QList<QPlainTextEdit *> editors =
+        window.findChildren<QPlainTextEdit *>(QStringLiteral("editor"));
+    for (QPlainTextEdit *one : editors) {
+        if (one != nullptr && one->isVisible()) {
+            savedEditor = one;
+            break;
+        }
+    }
+    QVERIFY(savedEditor != nullptr);
     auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
     QVERIFY(newTabButton != nullptr);
-    if (list->count() < 2) {
+    const bool addedTab = list->count() < 2;
+    if (addedTab) {
         QTest::mouseClick(newTabButton, Qt::LeftButton);
         QCoreApplication::processEvents();
     }
@@ -644,12 +659,21 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
     const QRect hoverRect = list->visualItemRect(hoverItem);
     QVERIFY(hoverRect.isValid());
     const QPoint empty(hoverRect.x() + 4, hoverRect.center().y());
-    QTest::mouseMove(list->viewport(), QPoint(0, 0));
+    QTest::mouseMove(drag, QPoint(qMax(4, drag->width() / 2), qMax(4, drag->height() / 2)));
     QCoreApplication::processEvents();
+    const QColor beforeHover = sampleWindowPixel(window, list->viewport(), empty);
+    QVERIFY(beforeHover != rowFill);
     QTest::mouseMove(list->viewport(), empty);
     QCoreApplication::processEvents();
     const QColor hoverPx = sampleWindowPixel(window, list->viewport(), empty);
     QCOMPARE(hoverPx, rowFill);
+    if (addedTab) {
+        QTest::keySequence(&window, QKeySequence(Qt::CTRL | Qt::Key_W));
+        QCoreApplication::processEvents();
+    }
+    QCOMPARE(tabBar->count(), savedTabCount);
+    QCOMPARE(tabBar->currentIndex(), savedTabIndex);
+    QVERIFY(savedEditor->isVisible());
 }
 
 } // namespace
