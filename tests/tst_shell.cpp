@@ -1,3 +1,4 @@
+#include "Icons.h"
 #include "MainWindow.h"
 #include "MarkdownHighlighter.h"
 #include "TabButton.h"
@@ -17,9 +18,14 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QCursor>
+#include <QEvent>
 #include <QImage>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QPointF>
+#include <QRegularExpression>
 #include <QLayoutItem>
 #include <QListWidget>
 #include <QMargins>
@@ -121,7 +127,10 @@ QString sidebarShortcutText(QWidget &window, const QString &rowName)
     if (row == nullptr) {
         return {};
     }
-    auto *hint = row->findChild<QLabel *>(QStringLiteral("sidebarShortcut"));
+    auto *hint = row->findChild<QLabel *>(QStringLiteral("sidebarPreviewShortcut"));
+    if (hint == nullptr) {
+        hint = row->findChild<QLabel *>(QStringLiteral("sidebarShortcut"));
+    }
     return hint != nullptr ? hint->text() : QString();
 }
 
@@ -418,16 +427,17 @@ void assertFloatingGeometry(QWidget &window)
     QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).y(), top);
     QCOMPARE(surface->height(), panelH);
     if (sidebar->isVisible()) {
+        const int w = sidebar->width();
         QCOMPARE(sidebar->mapTo(shell, QPoint(0, 0)), QPoint(8, top));
-        QCOMPARE(sidebar->width(), 220);
         QCOMPARE(sidebar->height(), panelH);
-        QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 236);
-        QCOMPARE(surface->width(), clientW - 244);
+        QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 8 + w + 8);
+        QCOMPARE(surface->width(), clientW - (w + 24));
         QVERIFY(!openButton->isVisible());
         QVERIFY(menuButton->isVisible());
         QVERIFY(closeButton->isVisible());
-        QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x() + closeButton->width(), 228);
-        QCOMPARE(tabBar->mapTo(shell, QPoint(0, 0)).x(), 236);
+        QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x(), 8 + w - 24);
+        QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x() + closeButton->width(), 8 + w);
+        QCOMPARE(tabBar->mapTo(shell, QPoint(0, 0)).x(), 8 + w + 8);
 #ifndef Q_OS_MACOS
         QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), 8);
         QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), sidebar->mapTo(shell, QPoint(0, 0)).x());
@@ -702,6 +712,7 @@ private slots:
     void mouseClickSwitchesTab();
     void hidpiTabGlyphNotCropped();
     void u5bSidebarAndPreview();
+    void section1010Polish();
 };
 
 void ShellTest::initTestCase()
@@ -2098,6 +2109,309 @@ void ShellTest::u5bSidebarAndPreview()
         QVERIFY2(utfWindow.highlightingEnabled(),
                  "FAIL 50 MiB multi-byte UTF-8 file stayed in Fast mode after shrinking");
     }
+}
+
+int expectedSidebarMaxW(const QWidget &window, bool previewOpen)
+{
+    const int minEditorW = previewOpen ? 401 : 320;
+    return qBound(180, qMin(360, window.width() - 24 - minEditorW), 360);
+}
+
+void dragSidebarBy(QWidget *handle, int dx)
+{
+    QVERIFY(handle != nullptr);
+    const QPoint start = handle->rect().center();
+    QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, start);
+    const QPoint dest = start + QPoint(dx, 0);
+    QMouseEvent move(QEvent::MouseMove,
+                     QPointF(dest),
+                     QPointF(handle->mapToGlobal(dest)),
+                     Qt::NoButton,
+                     Qt::LeftButton,
+                     Qt::NoModifier);
+    QVERIFY(QCoreApplication::sendEvent(handle, &move));
+    QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, dest);
+    QCoreApplication::processEvents();
+}
+
+void assertSidebarFlush(QWidget &window, int w)
+{
+    auto *shell = window.findChild<QWidget *>(QStringLiteral("shell"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
+    auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    auto *handle = window.findChild<QWidget *>(QStringLiteral("sidebarResizeHandle"));
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    QVERIFY(shell != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(surface != nullptr);
+    QVERIFY(closeButton != nullptr);
+    QVERIFY(tabBar != nullptr);
+    QVERIFY(handle != nullptr);
+    QVERIFY(titleRow != nullptr);
+    QCOMPARE(sidebar->width(), w);
+    QCOMPARE(sidebar->mapTo(shell, QPoint(0, 0)).x(), 8);
+    QCOMPARE(handle->mapTo(shell, QPoint(0, 0)).x(), 8 + w);
+    QCOMPARE(handle->width(), 8);
+    QCOMPARE(handle->mapTo(shell, QPoint(0, 0)).y(), titleRow->height() + 4);
+    QCOMPARE(handle->height(), shell->height() - titleRow->height() - 4 - 8);
+    QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 8 + w + 8);
+    QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x(), 8 + w - 24);
+    QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x() + closeButton->width(), 8 + w);
+    QCOMPARE(tabBar->mapTo(shell, QPoint(0, 0)).x(), 8 + w + 8);
+}
+
+void assertPreviewShortcutMuted(QWidget &window, Qt::ColorScheme scheme)
+{
+    Theme::apply(scheme);
+    QCoreApplication::processEvents();
+    auto *hint = window.findChild<QLabel *>(QStringLiteral("sidebarPreviewShortcut"));
+    QVERIFY2(hint != nullptr, "FAIL sidebarPreviewShortcut missing");
+    QCOMPARE(hint->objectName(), QStringLiteral("sidebarPreviewShortcut"));
+    QCOMPARE(hint->font().pixelSize(), 11);
+    QCOMPARE(hint->font().weight(), QFont::Normal);
+    const QPalette expected = Theme::paletteFor(scheme);
+    const QColor buttonText = expected.color(QPalette::Active, QPalette::ButtonText);
+    const QColor placeholder = expected.color(QPalette::Active, QPalette::PlaceholderText);
+    const QColor disabledButton = expected.color(QPalette::Disabled, QPalette::ButtonText);
+    QVERIFY2(placeholder != buttonText, "FAIL PlaceholderText equals ButtonText");
+    QVERIFY2(disabledButton != buttonText, "FAIL Disabled ButtonText equals ButtonText");
+    const QPalette::ColorRole role = hint->foregroundRole();
+    QVERIFY2(role != QPalette::ButtonText, "FAIL sidebarPreviewShortcut uses ButtonText");
+    QVERIFY2(role != QPalette::WindowText,
+             "FAIL sidebarPreviewShortcut uses full WindowText");
+    QVERIFY(role == QPalette::PlaceholderText || role == QPalette::NoRole);
+    const QColor used = role == QPalette::PlaceholderText
+        ? hint->palette().color(QPalette::Active, QPalette::PlaceholderText)
+        : hint->palette().color(QPalette::Active, QPalette::WindowText);
+    const QString usedHex = used.name(QColor::HexRgb);
+    QVERIFY2(usedHex == placeholder.name(QColor::HexRgb)
+                 || usedHex == disabledButton.name(QColor::HexRgb),
+             qPrintable(QStringLiteral("sidebarPreviewShortcut color %1 want %2 or %3")
+                            .arg(usedHex, placeholder.name(QColor::HexRgb),
+                                 disabledButton.name(QColor::HexRgb))));
+    QVERIFY(usedHex != buttonText.name(QColor::HexRgb));
+    auto *row = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
+    QVERIFY(row != nullptr);
+    QLabel *label = nullptr;
+    const QList<QLabel *> labels = row->findChildren<QLabel *>();
+    for (QLabel *one : labels) {
+        if (one != hint) {
+            label = one;
+            break;
+        }
+    }
+    QVERIFY2(label != nullptr, "FAIL Preview label missing on sidebarPreviewRow");
+    QCOMPARE(label->text(), QStringLiteral("Preview"));
+    QCOMPARE(label->font().pixelSize(), 12);
+    QCOMPARE(label->foregroundRole(), QPalette::ButtonText);
+}
+
+QString sidebarIconName(QListWidgetItem *item)
+{
+    return item != nullptr ? item->data(Qt::UserRole + 1).toString() : QString();
+}
+
+void ShellTest::section1010Polish()
+{
+    MainWindow window;
+    window.resize(1200, 760);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *handle = window.findChild<QWidget *>(QStringLiteral("sidebarResizeHandle"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *sidebarList = window.findChild<QListWidget *>(QStringLiteral("sidebarTabList"));
+    auto *preview = window.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
+    auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
+    auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
+    QVERIFY2(handle != nullptr, "FAIL sidebarResizeHandle missing");
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(sidebarList != nullptr);
+    QVERIFY(preview != nullptr);
+    QVERIFY(previewAction != nullptr);
+    QVERIFY(editor != nullptr);
+    QVERIFY(surface != nullptr);
+
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(!handle->isVisible());
+    QCOMPARE(handle->cursor().shape(), Qt::SplitHCursor);
+
+    expandSidebar(window);
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(handle->isVisible());
+    QCOMPARE(sidebar->width(), 220);
+    QCOMPARE(handle->width(), 8);
+    QCOMPARE(handle->cursor().shape(), Qt::SplitHCursor);
+    assertSidebarFlush(window, 220);
+
+    QVERIFY(sidebarList->count() >= 1);
+    QListWidgetItem *untitled = sidebarList->item(0);
+    QVERIFY(untitled != nullptr);
+    QVERIFY2(!untitled->icon().isNull(), "FAIL untitled sidebarTabList row icon is null");
+    QVERIFY(!untitled->icon().pixmap(QSize(14, 14)).isNull());
+    QCOMPARE(untitled->icon().pixmap(QSize(14, 14)).size(),
+             Icons::fileText().pixmap(QSize(14, 14)).size());
+    QCOMPARE(sidebarIconName(untitled), QStringLiteral("file-text"));
+    QVERIFY(!untitled->text().startsWith(QStringLiteral("\u2022")));
+    QVERIFY(!untitled->text().contains(QStringLiteral("\u2022")));
+    QVERIFY(!untitled->data(Qt::UserRole).toBool());
+    QVERIFY(!editor->document()->isModified());
+
+    QTest::keyClicks(editor, QStringLiteral("dirty-note"));
+    QVERIFY(editor->document()->isModified());
+    untitled = sidebarList->item(0);
+    QVERIFY(untitled != nullptr);
+    QVERIFY2(!untitled->icon().isNull(), "FAIL modified untitled icon was replaced");
+    QCOMPARE(sidebarIconName(untitled), QStringLiteral("file-text"));
+    QVERIFY(untitled->data(Qt::UserRole).toBool());
+    QVERIFY(!untitled->text().startsWith(QStringLiteral("\u2022")));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QString error;
+    const QString txtPath = dir.filePath(QStringLiteral("note.txt"));
+    QVERIFY2(window.saveToPath(txtPath, &error), qPrintable(error));
+    QVERIFY(!editor->document()->isModified());
+    untitled = sidebarList->item(0);
+    QVERIFY(untitled != nullptr);
+    QCOMPARE(sidebarIconName(untitled), QStringLiteral("file-text"));
+    QVERIFY(!untitled->icon().isNull());
+    QVERIFY(!untitled->data(Qt::UserRole).toBool());
+
+    QTest::keyClicks(editor, QStringLiteral("-edit"));
+    QVERIFY(editor->document()->isModified());
+    untitled = sidebarList->item(0);
+    QVERIFY(untitled != nullptr);
+    QCOMPARE(sidebarIconName(untitled), QStringLiteral("file-text"));
+    QVERIFY(!untitled->icon().isNull());
+    QVERIFY(untitled->data(Qt::UserRole).toBool());
+
+    const QString mdPath = dir.filePath(QStringLiteral("note.md"));
+    QVERIFY2(window.saveToPath(mdPath, &error), qPrintable(error));
+    untitled = sidebarList->item(0);
+    QVERIFY(untitled != nullptr);
+    QCOMPARE(sidebarIconName(untitled), QStringLiteral("file-code"));
+    QVERIFY(!untitled->icon().isNull());
+    QVERIFY(!untitled->data(Qt::UserRole).toBool());
+
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    QVERIFY(newTabAction != nullptr);
+    const struct {
+        const char *name;
+        const char *icon;
+        const char *body;
+    } files[] = {
+        {"readme.markdown", "file-code", "markdown body"},
+        {"UPPER.MD", "file-code", "md body"},
+        {"notes.mdown", "file-code", "mdown body"},
+        {"page.mkd", "file-code", "mkd body"},
+        {"plain.rst", "file-text", "rst body"},
+    };
+    for (const auto &file : files) {
+        newTabAction->trigger();
+        QCoreApplication::processEvents();
+        const QString path = dir.filePath(QString::fromLatin1(file.name));
+        QFile out(path);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(out.write(file.body) > 0);
+        out.close();
+        QVERIFY2(window.loadFromPath(path, &error), qPrintable(error));
+        QListWidgetItem *item = sidebarList->currentItem();
+        QVERIFY(item != nullptr);
+        QVERIFY2(!item->icon().isNull(),
+                 qPrintable(QStringLiteral("FAIL %1 icon is null").arg(file.name)));
+        QCOMPARE(sidebarIconName(item), QString::fromLatin1(file.icon));
+        QVERIFY(!item->text().startsWith(QStringLiteral("\u2022")));
+        QVERIFY(!item->data(Qt::UserRole).toBool());
+    }
+
+    auto *stack = window.findChild<QStackedWidget *>(QStringLiteral("editorStack"));
+    QVERIFY(stack != nullptr);
+    editor = editorAt(window, stack->currentIndex());
+    QVERIFY(editor != nullptr);
+    editor->setPlainText(QStringLiteral(
+        "# heading\n\n`code`\n\n> quote\n\n| a | b |\n| --- | --- |\n| c | d |\n"));
+    QCoreApplication::processEvents();
+    previewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    QVERIFY(preview->isVisible());
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            QTextDocument *doc = preview->document();
+            return doc != nullptr && doc->rootFrame() != nullptr
+                && !doc->rootFrame()->childFrames().isEmpty()
+                && preview->toPlainText().contains(QStringLiteral("heading"));
+        },
+        800));
+    QTextDocument *pdoc = preview->document();
+    QVERIFY(pdoc != nullptr);
+    QCOMPARE(pdoc->defaultFont().pixelSize(), 14);
+    const QString css = pdoc->defaultStyleSheet();
+    QVERIFY2(css.contains(QStringLiteral("14px")), "FAIL markdownPreview stylesheet missing 14px");
+    QVERIFY2(!css.contains(QRegularExpression(QStringLiteral("\\d+\\s*pt\\b"))),
+             "FAIL markdownPreview stylesheet uses pt");
+    QVERIFY(css.contains(QStringLiteral("13px")));
+    QVERIFY(css.contains(QStringLiteral("22px")));
+    QVERIFY(css.contains(QStringLiteral("18px")));
+    QVERIFY(css.contains(QStringLiteral("16px")));
+    const QString chrome = previewChromeError(preview, editor, Qt::ColorScheme::Light);
+    QVERIFY2(chrome.isEmpty(), qPrintable(chrome));
+
+    assertPreviewShortcutMuted(window, Qt::ColorScheme::Light);
+    assertPreviewShortcutMuted(window, Qt::ColorScheme::Dark);
+    Theme::apply(Qt::ColorScheme::Light);
+    QCoreApplication::processEvents();
+
+    previewAction->setChecked(false);
+    QCoreApplication::processEvents();
+    QVERIFY(!preview->isVisible());
+
+    dragSidebarBy(handle, 40);
+    const int dragged = sidebar->width();
+    QVERIFY(dragged > 220);
+    QVERIFY(dragged >= 180);
+    QVERIFY(dragged <= expectedSidebarMaxW(window, false));
+    assertSidebarFlush(window, dragged);
+
+    collapseSidebar(window);
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(!handle->isVisible());
+    expandSidebar(window);
+    QVERIFY(handle->isVisible());
+    QCOMPARE(sidebar->width(), dragged);
+    assertSidebarFlush(window, dragged);
+
+    dragSidebarBy(handle, -2000);
+    QCOMPARE(sidebar->width(), 180);
+    assertSidebarFlush(window, 180);
+
+    dragSidebarBy(handle, 2000);
+    QCOMPARE(sidebar->width(), expectedSidebarMaxW(window, false));
+    assertSidebarFlush(window, expectedSidebarMaxW(window, false));
+
+    window.resize(640, 400);
+    QCoreApplication::processEvents();
+    const int maxAt640 = expectedSidebarMaxW(window, false);
+    QCOMPARE(maxAt640, qBound(180, qMin(360, 640 - 24 - 320), 360));
+    QVERIFY(sidebar->width() <= maxAt640);
+    QCOMPARE(sidebar->width(), maxAt640);
+    assertSidebarFlush(window, sidebar->width());
+
+    window.resize(700, 500);
+    QCoreApplication::processEvents();
+    dragSidebarBy(handle, 2000);
+    QCOMPARE(sidebar->width(), expectedSidebarMaxW(window, false));
+    previewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    const int maxPreview = expectedSidebarMaxW(window, true);
+    QCOMPARE(maxPreview, qBound(180, qMin(360, window.width() - 24 - 401), 360));
+    QCOMPARE(sidebar->width(), maxPreview);
+    assertSidebarFlush(window, maxPreview);
+    QVERIFY(surface->mapTo(window.findChild<QWidget *>(QStringLiteral("shell")), QPoint(0, 0)).x()
+            == 8 + sidebar->width() + 8);
 }
 
 QTEST_MAIN(ShellTest)

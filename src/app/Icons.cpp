@@ -136,6 +136,36 @@ QIcon Icons::panelLeftClose()
     return icon;
 }
 
+QIcon Icons::fileCode()
+{
+    const QPalette palette = QApplication::palette();
+    QIcon icon;
+    icon.addPixmap(
+        stroke(QStringLiteral(":/icons/file-code.svg"), 14,
+               palette.color(QPalette::Active, QPalette::ButtonText)),
+        QIcon::Normal);
+    icon.addPixmap(
+        stroke(QStringLiteral(":/icons/file-code.svg"), 14,
+               palette.color(QPalette::Disabled, QPalette::ButtonText)),
+        QIcon::Disabled);
+    return icon;
+}
+
+QIcon Icons::fileText()
+{
+    const QPalette palette = QApplication::palette();
+    QIcon icon;
+    icon.addPixmap(
+        stroke(QStringLiteral(":/icons/file-text.svg"), 14,
+               palette.color(QPalette::Active, QPalette::ButtonText)),
+        QIcon::Normal);
+    icon.addPixmap(
+        stroke(QStringLiteral(":/icons/file-text.svg"), 14,
+               palette.color(QPalette::Disabled, QPalette::ButtonText)),
+        QIcon::Disabled);
+    return icon;
+}
+
 void Icons::refresh()
 {
     g_pixmaps.clear();

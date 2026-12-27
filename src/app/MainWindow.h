@@ -70,6 +70,10 @@ private:
     void setSidebarVisible(bool visible);
     void syncTitleChrome();
     void updateMinimumWindowWidth();
+    int sidebarMaxWidth() const;
+    int clampedSidebarWidth(int width) const;
+    void applySidebarWidth(int width, bool remember);
+    void clampSidebarToBounds();
     void setPreviewVisible(bool visible);
     void renderPreview();
     void applyPreviewTheme();
@@ -121,6 +125,7 @@ private:
     QWidget *m_dragRegion = nullptr;
     QWidget *m_resizeFrame = nullptr;
     QWidget *m_sidebar = nullptr;
+    QWidget *m_sidebarResizeHandle = nullptr;
     QWidget *m_editorSurface = nullptr;
     QWidget *m_sidebarHeaderGap = nullptr;
     QListWidget *m_sidebarList = nullptr;
@@ -147,6 +152,7 @@ private:
     QList<TabSession> m_tabs;
     LinuxDesktop m_linuxDesktop = LinuxDesktop::Kde;
     bool m_linuxIntegrated = false;
+    int m_sidebarWidth = 220;
 };
 
 #endif

@@ -46,9 +46,14 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QSplitterHandle>
+#include <QSizePolicy>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QTabBar>
 #include <QBrush>
+#include <QFontMetrics>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
@@ -64,10 +69,19 @@
 #include <QWindow>
 #include <QtGlobal>
 
+#include <functional>
 #include <string>
 #include <string_view>
 
 namespace {
+
+constexpr int kSidebarDefaultWidth = 220;
+constexpr int kSidebarMinWidth = 180;
+constexpr int kSidebarMaxCap = 360;
+constexpr int kChromeGutter = 24;
+constexpr int kMinEditorClosed = 320;
+constexpr int kMinEditorPreview = 401;
+constexpr int kSidebarIconRole = Qt::UserRole + 1;
 
 int titleRowHeight()
 {
@@ -118,20 +132,33 @@ void applyPreviewHairlines(QTextFrame *frame, const QColor &midlight)
     }
 }
 
-QIcon sidebarModifiedIcon(const QPalette &palette)
+QString sidebarFileIconName(const QString &path)
 {
-    const int size = 16;
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QColor color = palette.color(QPalette::Active, QPalette::Text);
-    color.setAlphaF(static_cast<float>(0.65));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
-    painter.drawEllipse(QRectF(5.5, 5.5, 5.0, 5.0));
-    painter.end();
-    return QIcon(pixmap);
+    if (path.isEmpty()) {
+        return QStringLiteral("file-text");
+    }
+    const QString ext = QFileInfo(path).suffix().toLower();
+    if (ext == QLatin1String("md") || ext == QLatin1String("markdown")
+        || ext == QLatin1String("mdown") || ext == QLatin1String("mkd")) {
+        return QStringLiteral("file-code");
+    }
+    return QStringLiteral("file-text");
+}
+
+QIcon sidebarFileIcon(const QString &name)
+{
+    if (name == QLatin1String("file-code")) {
+        return Icons::fileCode();
+    }
+    return Icons::fileText();
+}
+
+QString sidebarFileIconPath(const QString &name)
+{
+    if (name == QLatin1String("file-code")) {
+        return QStringLiteral(":/icons/file-code.svg");
+    }
+    return QStringLiteral(":/icons/file-text.svg");
 }
 
 QString untitledTitle()
@@ -457,14 +484,10 @@ public:
         m_shortcut = new QLabel(this);
         m_label->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         m_shortcut->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        m_shortcut->setObjectName(QStringLiteral("sidebarShortcut"));
+        m_shortcut->setObjectName(QStringLiteral("sidebarPreviewShortcut"));
         m_shortcut->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        QFont chrome = QApplication::font();
-        chrome.setPixelSize(13);
-        m_label->setFont(chrome);
-        QFont hint = chrome;
-        hint.setPixelSize(12);
-        m_shortcut->setFont(hint);
+        m_shortcut->setAutoFillBackground(false);
+        applyChrome();
         row->addWidget(m_label, 1);
         row->addWidget(m_shortcut, 0);
         syncFromAction();
@@ -509,7 +532,9 @@ protected:
     void changeEvent(QEvent *event) override
     {
         QWidget::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange) {
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange
+            || event->type() == QEvent::FontChange || event->type() == QEvent::ApplicationFontChange) {
+            applyChrome();
             syncFromAction();
         }
     }
@@ -526,6 +551,35 @@ protected:
     }
 
 private:
+    void applyChrome()
+    {
+        QFont labelFont = QApplication::font();
+        labelFont.setPixelSize(12);
+        labelFont.setWeight(QFont::Normal);
+        m_label->setFont(labelFont);
+        m_label->setForegroundRole(QPalette::ButtonText);
+
+        QFont hintFont = QApplication::font();
+        hintFont.setPixelSize(11);
+        hintFont.setWeight(QFont::Normal);
+        m_shortcut->setFont(hintFont);
+        const QPalette pal = palette();
+        const QColor placeholder = pal.color(QPalette::Active, QPalette::PlaceholderText);
+        const QColor buttonText = pal.color(QPalette::Active, QPalette::ButtonText);
+        if (!placeholder.isValid() || placeholder == buttonText) {
+            m_shortcut->setForegroundRole(QPalette::NoRole);
+            QPalette muted = pal;
+            const QColor disabledButton = pal.color(QPalette::Disabled, QPalette::ButtonText);
+            muted.setColor(QPalette::Active, QPalette::WindowText, disabledButton);
+            muted.setColor(QPalette::Inactive, QPalette::WindowText, disabledButton);
+            muted.setColor(QPalette::Active, QPalette::Text, disabledButton);
+            muted.setColor(QPalette::Inactive, QPalette::Text, disabledButton);
+            m_shortcut->setPalette(muted);
+        } else {
+            m_shortcut->setForegroundRole(QPalette::PlaceholderText);
+        }
+    }
+
     void syncFromAction()
     {
         if (m_action == nullptr) {
@@ -534,6 +588,7 @@ private:
         m_label->setText(m_action->text());
         m_shortcut->setText(m_action->shortcut().toString(QKeySequence::NativeText));
         setEnabled(m_action->isEnabled());
+        applyChrome();
         update();
     }
 
@@ -541,6 +596,154 @@ private:
     QLabel *m_label = nullptr;
     QLabel *m_shortcut = nullptr;
     bool m_hover = false;
+};
+
+class SidebarTabDelegate : public QStyledItemDelegate
+{
+public:
+    explicit SidebarTabDelegate(QObject *parent = nullptr)
+        : QStyledItemDelegate(parent)
+    {
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        const QRect r = opt.rect;
+        const bool selected = opt.state.testFlag(QStyle::State_Selected);
+        const bool hover = opt.state.testFlag(QStyle::State_MouseOver);
+        if (selected || hover) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(Theme::sidebarRowBg(opt.palette));
+            painter->drawRoundedRect(QRectF(r), 6.0, 6.0);
+        }
+
+        constexpr int leftPad = 8;
+        constexpr int iconSize = 14;
+        constexpr int iconGap = 8;
+        constexpr int rightPad = 8;
+        constexpr int discSize = 6;
+        constexpr int discGap = 8;
+        const bool modified = index.data(Qt::UserRole).toBool();
+        const QString iconName = index.data(kSidebarIconRole).toString();
+
+        const int iconX = r.x() + leftPad;
+        const int iconY = r.y() + (r.height() - iconSize) / 2;
+        const QColor ink = opt.palette.color(QPalette::Active, QPalette::ButtonText);
+        const QPixmap glyph = Icons::stroke(sidebarFileIconPath(iconName), iconSize, ink);
+        painter->drawPixmap(QRectF(iconX, iconY, iconSize, iconSize), glyph, QRectF());
+
+        int textRight = r.x() + r.width() - rightPad;
+        if (modified) {
+            textRight -= discSize + discGap;
+            const int discX = r.x() + r.width() - rightPad - discSize;
+            const int discY = r.y() + (r.height() - discSize) / 2;
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(opt.palette.color(QPalette::Active, QPalette::Text));
+            painter->drawEllipse(QRectF(discX, discY, discSize, discSize));
+        }
+
+        const int textX = iconX + iconSize + iconGap;
+        const QRect textRect(textX, r.y(), qMax(0, textRight - textX), r.height());
+        QFont font = opt.font;
+        font.setPixelSize(12);
+        painter->setFont(font);
+        painter->setPen(opt.palette.color(QPalette::Active, QPalette::Text));
+        const QString text = index.data(Qt::DisplayRole).toString();
+        const QString elided = QFontMetrics(font).elidedText(text, Qt::ElideRight, textRect.width());
+        painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        size.setHeight(qMax(size.height(), 28));
+        return size;
+    }
+};
+
+class SidebarResizeHandle : public QWidget
+{
+public:
+    using WidthFn = std::function<int()>;
+    using SetWidthFn = std::function<void(int)>;
+
+    explicit SidebarResizeHandle(QWidget *parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("sidebarResizeHandle"));
+        setFixedWidth(8);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        setCursor(Qt::SplitHCursor);
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
+        setMouseTracking(true);
+        setVisible(false);
+    }
+
+    void setWidthCallbacks(WidthFn currentWidth, SetWidthFn setWidth)
+    {
+        m_currentWidth = std::move(currentWidth);
+        m_setWidth = std::move(setWidth);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::frameBg(palette()));
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton || !m_currentWidth) {
+            event->ignore();
+            return;
+        }
+        m_dragging = true;
+        m_pressGlobalX = event->globalPosition().x();
+        m_startWidth = m_currentWidth();
+        grabMouse();
+        event->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_dragging || !m_setWidth) {
+            event->ignore();
+            return;
+        }
+        const int delta = qRound(event->globalPosition().x() - m_pressGlobalX);
+        m_setWidth(m_startWidth + delta);
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton || !m_dragging) {
+            event->ignore();
+            return;
+        }
+        m_dragging = false;
+        if (mouseGrabber() == this) {
+            releaseMouse();
+        }
+        event->accept();
+    }
+
+private:
+    WidthFn m_currentWidth;
+    SetWidthFn m_setWidth;
+    qreal m_pressGlobalX = 0.0;
+    int m_startWidth = kSidebarDefaultWidth;
+    bool m_dragging = false;
 };
 
 class LinuxCaptionButton : public QAbstractButton
@@ -862,10 +1065,10 @@ void MainWindow::setupShell()
     content->setAutoFillBackground(false);
     auto *contentRow = new QHBoxLayout(content);
     contentRow->setContentsMargins(8, 4, 8, 8);
-    contentRow->setSpacing(8);
+    contentRow->setSpacing(0);
 
     m_sidebar = new SidebarPane(content);
-    m_sidebar->setFixedWidth(220);
+    m_sidebar->setFixedWidth(kSidebarDefaultWidth);
     m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     m_sidebar->setAutoFillBackground(false);
     m_sidebar->setAttribute(Qt::WA_StyledBackground, false);
@@ -883,11 +1086,13 @@ void MainWindow::setupShell()
     m_sidebarList->setObjectName(QStringLiteral("sidebarTabList"));
     m_sidebarList->setFrameShape(QFrame::NoFrame);
     m_sidebarList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_sidebarList->setIconSize(QSize(16, 16));
+    m_sidebarList->setIconSize(QSize(14, 14));
     m_sidebarList->setSpacing(2);
     m_sidebarList->setFocusPolicy(Qt::NoFocus);
+    m_sidebarList->setMouseTracking(true);
     m_sidebarList->setAutoFillBackground(false);
     m_sidebarList->viewport()->setAutoFillBackground(false);
+    m_sidebarList->setItemDelegate(new SidebarTabDelegate(m_sidebarList));
     sidebarLayout->addWidget(m_sidebarList, 1);
     sidebarLayout->addSpacing(8);
     connect(m_sidebarList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
@@ -921,6 +1126,12 @@ void MainWindow::setupShell()
     m_preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_preview->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_preview->document()->setDocumentMargin(0);
+    {
+        QFont body = QApplication::font();
+        body.setPixelSize(14);
+        m_preview->document()->setDefaultFont(body);
+        m_preview->document()->setDefaultStyleSheet(previewStyleSheet());
+    }
     m_preview->setVisible(false);
     m_splitter->addWidget(m_editorStack);
     m_splitter->addWidget(m_preview);
@@ -936,7 +1147,15 @@ void MainWindow::setupShell()
     m_previewTimer->setInterval(120);
     connect(m_previewTimer, &QTimer::timeout, this, [this]() { renderPreview(); });
     connect(m_preview, &QTextBrowser::anchorClicked, this, &MainWindow::openPreviewAnchor);
+
+    auto *resizeHandle = new SidebarResizeHandle(content);
+    m_sidebarResizeHandle = resizeHandle;
+    resizeHandle->setWidthCallbacks(
+        [this]() { return m_sidebar != nullptr ? m_sidebar->width() : m_sidebarWidth; },
+        [this](int width) { applySidebarWidth(width, true); });
+
     contentRow->addWidget(m_sidebar);
+    contentRow->addWidget(m_sidebarResizeHandle);
     contentRow->addWidget(m_editorSurface, 1);
     root->addWidget(titleRow);
     root->addWidget(content, 1);
@@ -1084,8 +1303,47 @@ void MainWindow::setSidebarVisible(bool visible)
         return;
     }
     m_sidebar->setVisible(visible);
+    if (m_sidebarResizeHandle != nullptr) {
+        m_sidebarResizeHandle->setVisible(visible);
+    }
+    if (visible) {
+        applySidebarWidth(m_sidebarWidth, false);
+    }
     syncTitleChrome();
     updateMinimumWindowWidth();
+}
+
+int MainWindow::sidebarMaxWidth() const
+{
+    const bool previewOpen = m_preview != nullptr && !m_preview->isHidden();
+    const int minEditorW = previewOpen ? kMinEditorPreview : kMinEditorClosed;
+    const int raw = qMin(kSidebarMaxCap, width() - kChromeGutter - minEditorW);
+    return qBound(kSidebarMinWidth, raw, kSidebarMaxCap);
+}
+
+int MainWindow::clampedSidebarWidth(int width) const
+{
+    return qBound(kSidebarMinWidth, width, sidebarMaxWidth());
+}
+
+void MainWindow::applySidebarWidth(int width, bool remember)
+{
+    const int shown = clampedSidebarWidth(width);
+    if (remember) {
+        m_sidebarWidth = shown;
+    }
+    if (m_sidebar != nullptr) {
+        m_sidebar->setFixedWidth(shown);
+    }
+    applyTitleRowInsets();
+}
+
+void MainWindow::clampSidebarToBounds()
+{
+    if (m_sidebar == nullptr || !m_sidebar->isVisible()) {
+        return;
+    }
+    applySidebarWidth(m_sidebarWidth, false);
 }
 
 void MainWindow::updateMinimumWindowWidth()
@@ -1139,6 +1397,7 @@ void MainWindow::setPreviewVisible(bool visible)
         const int total = qMax(0, m_splitter->width());
         m_splitter->setSizes({total, 0});
     }
+    clampSidebarToBounds();
     updateMinimumWindowWidth();
 }
 
@@ -1166,6 +1425,12 @@ void MainWindow::applyPreviewTheme()
     if (m_preview == nullptr) {
         return;
     }
+    QTextDocument *doc = m_preview->document();
+    if (doc != nullptr) {
+        QFont body = QApplication::font();
+        body.setPixelSize(14);
+        doc->setDefaultFont(body);
+    }
     const QString key = previewChromeKey();
     if (m_previewChromeKey == key) {
         return;
@@ -1173,7 +1438,6 @@ void MainWindow::applyPreviewTheme()
     m_previewChromeKey = key;
     const QPalette pal = palette();
     m_preview->setPalette(pal);
-    QTextDocument *doc = m_preview->document();
     if (doc != nullptr) {
         doc->setDefaultStyleSheet(previewStyleSheet());
     }
@@ -1235,15 +1499,24 @@ QString MainWindow::previewStyleSheet() const
     const QString code = pal.color(QPalette::Active, QPalette::AlternateBase).name();
     const QString line = pal.color(QPalette::Active, QPalette::Midlight).name();
     const QString link = pal.color(QPalette::Active, QPalette::Link).name();
+    QString family = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    family.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+    family.replace(QLatin1Char('\''), QLatin1String("\\'"));
     QString css;
     css += QStringLiteral("body{background-color:");
     css += bg;
     css += QStringLiteral(";color:");
     css += fg;
-    css += QStringLiteral(";margin:0;font-family:sans-serif;}");
+    css += QStringLiteral(";margin:0;font-family:sans-serif;font-size:14px;line-height:155%;}");
     css += QStringLiteral("code,pre{background-color:");
     css += code;
-    css += QStringLiteral(";}");
+    css += QStringLiteral(";font-family:'");
+    css += family;
+    css += QStringLiteral("';font-size:13px;}");
+    css += QStringLiteral("h1{font-size:22px;}");
+    css += QStringLiteral("h2{font-size:18px;}");
+    css += QStringLiteral("h3{font-size:16px;}");
+    css += QStringLiteral("h4,h5,h6{font-size:14px;font-weight:600;}");
     css += QStringLiteral(
         "blockquote{margin-left:16px;margin-top:0;margin-right:0;margin-bottom:0;"
         "padding-left:12px;border-width:0 0 0 3px;border-style:solid;border-color:");
@@ -1293,15 +1566,17 @@ void MainWindow::syncSidebar()
     }
     const QSignalBlocker blocker(m_sidebarList);
     m_sidebarList->clear();
-    const QIcon modified = sidebarModifiedIcon(palette());
     for (int index = 0; index < m_tabBar->count(); ++index) {
         auto *item = new QListWidgetItem(m_tabBar->tabText(index));
         const bool dirty = index < m_tabs.size() && m_tabs[index].editor != nullptr
             && m_tabs[index].editor->document()->isModified();
+        const QString path = index < m_tabs.size() && m_tabs[index].document != nullptr
+            ? m_tabs[index].document->path()
+            : QString();
+        const QString iconName = sidebarFileIconName(path);
         item->setData(Qt::UserRole, dirty);
-        if (dirty) {
-            item->setIcon(modified);
-        }
+        item->setData(kSidebarIconRole, iconName);
+        item->setIcon(sidebarFileIcon(iconName));
         m_sidebarList->addItem(item);
     }
     const int current = m_tabBar->currentIndex();
@@ -1356,7 +1631,8 @@ void MainWindow::applyTitleRowInsets()
     row->setContentsMargins(left, 0, 8, 0);
 #endif
     if (m_sidebarHeaderGap != nullptr) {
-        m_sidebarHeaderGap->setFixedWidth(qMax(0, 204 - left - 24));
+        const int w = m_sidebar != nullptr ? m_sidebar->width() : kSidebarDefaultWidth;
+        m_sidebarHeaderGap->setFixedWidth(qMax(0, 8 + w - 24 - left - 24));
     }
 }
 
@@ -2070,5 +2346,6 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    clampSidebarToBounds();
     updateResizeFrame();
 }
