@@ -13,9 +13,6 @@ QTabBar#tabBar::tab {
     border: none;
     border-radius: 6px;
     margin: 4px 2px;
-    padding: 0px 12px;
-    min-width: 80px;
-    max-width: 200px;
     color: palette(disabled, text);
     font-size: 12px;
     font-weight: 400;
