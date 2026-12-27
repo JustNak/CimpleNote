@@ -1832,6 +1832,29 @@ void ShellTest::u5bSidebarAndPreview()
         QCoreApplication::processEvents();
         QVERIFY(!fastPreview->isHidden());
         QVERIFY(fastPreview->toPlainText().contains(QStringLiteral("Preview unavailable for large files")));
+
+        auto *fastEditor = fastWindow.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+        QVERIFY(fastEditor != nullptr);
+        fastEditor->selectAll();
+        fastEditor->insertPlainText(QStringLiteral("# shrunk loaded file"));
+        QCoreApplication::processEvents();
+        QVERIFY2(fastWindow.highlightingEnabled(),
+                 "FAIL loaded Fast file stayed in Fast mode after shrinking below 50 MiB");
+        QVERIFY2(fastHighlighter->isEnabled(),
+                 "FAIL highlighter stayed disabled after shrinking a loaded Fast file");
+        QVERIFY(QTest::qWaitFor(
+            [&]() {
+                const QString text = fastPreview->toPlainText();
+                return !text.contains(QStringLiteral("Preview unavailable for large files"))
+                    && text.contains(QStringLiteral("shrunk loaded file"));
+            },
+            400));
+        QVERIFY2(!fastPreview->toPlainText().contains(
+                     QStringLiteral("Preview unavailable for large files")),
+                 "FAIL preview kept the large-file notice after shrinking a loaded Fast file");
+        QVERIFY2(fastPreview->toPlainText().contains(QStringLiteral("shrunk loaded file"))
+                     || fastPreview->toHtml().contains(QStringLiteral("<h1")),
+                 "FAIL preview did not render the heading after shrinking a loaded Fast file");
     }
 
     {

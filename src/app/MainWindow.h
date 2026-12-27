@@ -70,8 +70,11 @@ private:
     void updateMinimumWindowWidth();
     void setPreviewVisible(bool visible);
     void renderPreview();
+    void applyPreviewTheme();
     void applyPreviewDocument();
-    QString previewWrapperHtml(const QString &body) const;
+    QString previewStyleSheet() const;
+    QString previewChromeKey() const;
+    QString previewBodyHtml() const;
     void syncSidebar();
     void applyTitleRowInsets();
     void updateResizeFrame();
@@ -135,6 +138,8 @@ private:
     QAction *m_quitAction = nullptr;
     QAction *m_previewAction = nullptr;
     QString m_previewBody;
+    QString m_previewChromeKey;
+    QString m_previewAppliedHtml;
     QList<TabSession> m_tabs;
     LinuxDesktop m_linuxDesktop = LinuxDesktop::Kde;
     bool m_linuxIntegrated = false;

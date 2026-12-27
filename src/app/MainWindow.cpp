@@ -50,6 +50,7 @@
 #include <QTabBar>
 #include <QTextBrowser>
 #include <QTextDocument>
+#include <QTextFrame>
 #include <QTimer>
 #include <QVariant>
 #include <QToolButton>
@@ -1130,15 +1131,48 @@ void MainWindow::renderPreview()
     applyPreviewDocument();
 }
 
+void MainWindow::applyPreviewTheme()
+{
+    if (m_preview == nullptr) {
+        return;
+    }
+    const QString key = previewChromeKey();
+    if (m_previewChromeKey == key) {
+        return;
+    }
+    m_previewChromeKey = key;
+    const QPalette pal = palette();
+    m_preview->setPalette(pal);
+    QTextDocument *doc = m_preview->document();
+    if (doc != nullptr) {
+        doc->setDefaultStyleSheet(previewStyleSheet());
+        QTextFrame *root = doc->rootFrame();
+        if (root != nullptr) {
+            QTextFrameFormat format = root->frameFormat();
+            format.setBackground(Theme::surfaceBg(pal));
+            root->setFrameFormat(format);
+        }
+    }
+}
+
 void MainWindow::applyPreviewDocument()
 {
     if (m_preview == nullptr) {
         return;
     }
-    m_preview->setHtml(previewWrapperHtml(m_previewBody));
+    applyPreviewTheme();
+    const QString html = previewBodyHtml();
+    if (html == m_previewAppliedHtml) {
+        return;
+    }
+    m_previewAppliedHtml = html;
+    m_preview->setHtml(html);
+    if (m_preview->document() != nullptr) {
+        m_preview->document()->setDocumentMargin(0);
+    }
 }
 
-QString MainWindow::previewWrapperHtml(const QString &body) const
+QString MainWindow::previewStyleSheet() const
 {
     const QPalette pal = palette();
     const QString bg = Theme::surfaceBg(pal).name();
@@ -1146,36 +1180,47 @@ QString MainWindow::previewWrapperHtml(const QString &body) const
     const QString code = pal.color(QPalette::Active, QPalette::AlternateBase).name();
     const QString line = pal.color(QPalette::Active, QPalette::Midlight).name();
     const QString link = pal.color(QPalette::Active, QPalette::Link).name();
-    QString html;
-    html += QStringLiteral("<html><head><style>");
-    html += QStringLiteral("body{background-color:");
-    html += bg;
-    html += QStringLiteral(";color:");
-    html += fg;
-    html += QStringLiteral(";margin:0;padding:28px 32px;font-family:sans-serif;}");
-    html += QStringLiteral("code,pre{background-color:");
-    html += code;
-    html += QStringLiteral(";border:1px solid ");
-    html += line;
-    html += QStringLiteral(";}");
-    html += QStringLiteral("blockquote{border-left:3px solid ");
-    html += line;
-    html += QStringLiteral(";margin:0;padding-left:12px;}");
-    html += QStringLiteral("table,th,td{border:1px solid ");
-    html += line;
-    html += QStringLiteral(";border-collapse:collapse;}");
-    html += QStringLiteral("a{color:");
-    html += link;
-    html += QStringLiteral(";}");
-    html += QStringLiteral(".preview-unavailable{text-align:center;margin-top:40%;}");
-    html += QStringLiteral("</style></head><body>");
+    QString css;
+    css += QStringLiteral("body{background-color:");
+    css += bg;
+    css += QStringLiteral(";color:");
+    css += fg;
+    css += QStringLiteral(";margin:0;padding:28px 32px;font-family:sans-serif;}");
+    css += QStringLiteral("code,pre{background-color:");
+    css += code;
+    css += QStringLiteral(";border:1px solid ");
+    css += line;
+    css += QStringLiteral(";}");
+    css += QStringLiteral("blockquote{border-left:3px solid ");
+    css += line;
+    css += QStringLiteral(";margin:0;padding-left:12px;}");
+    css += QStringLiteral("table,th,td{border:1px solid ");
+    css += line;
+    css += QStringLiteral(";border-collapse:collapse;}");
+    css += QStringLiteral("a{color:");
+    css += link;
+    css += QStringLiteral(";}");
+    css += QStringLiteral(".preview-unavailable{text-align:center;margin-top:40%;}");
+    return css;
+}
+
+QString MainWindow::previewChromeKey() const
+{
+    const QPalette pal = palette();
+    return Theme::surfaceBg(pal).name(QColor::HexRgb)
+        + pal.color(QPalette::Active, QPalette::Text).name(QColor::HexRgb)
+        + pal.color(QPalette::Active, QPalette::AlternateBase).name(QColor::HexRgb)
+        + pal.color(QPalette::Active, QPalette::Midlight).name(QColor::HexRgb)
+        + pal.color(QPalette::Active, QPalette::Link).name(QColor::HexRgb);
+}
+
+QString MainWindow::previewBodyHtml() const
+{
     if (currentTabIsFast()) {
-        html += QStringLiteral("<p class=\"preview-unavailable\">Preview unavailable for large files</p>");
-    } else {
-        html += body;
+        return QStringLiteral(
+            "<p class=\"preview-unavailable\">Preview unavailable for large files</p>");
     }
-    html += QStringLiteral("</body></html>");
-    return html;
+    return m_previewBody;
 }
 
 void MainWindow::syncSidebar()
@@ -1666,12 +1711,19 @@ void MainWindow::onEditorTextChanged()
     if (index < 0) {
         return;
     }
+    TabSession &session = m_tabs[index];
+    const bool wasFast = tabIsFast(index);
+    if (session.document != nullptr && session.editor != nullptr
+        && session.editor->document() != nullptr) {
+        session.document->setDirty(session.editor->document()->isModified());
+    }
     updateTabTitle(index);
     syncFastMode(index);
     if (index == currentIndex()) {
         updateWindowTitle();
         if (m_preview != nullptr && !m_preview->isHidden()) {
-            if (tabIsFast(index)) {
+            const bool fast = tabIsFast(index);
+            if (fast || wasFast) {
                 if (m_previewTimer != nullptr) {
                     m_previewTimer->stop();
                 }
@@ -1805,16 +1857,18 @@ bool MainWindow::tabIsFast(int index) const
         return false;
     }
     const TabSession &session = m_tabs[index];
-    if (session.document != nullptr
-        && session.document->sizeMode() == Document::SizeMode::Fast) {
-        return true;
+    if (session.editor != nullptr && session.editor->document() != nullptr) {
+        const qint64 liveChars =
+            static_cast<qint64>(session.editor->document()->characterCount());
+        if (session.document != nullptr && session.document->isDirty()) {
+            return liveChars >= Document::fastThresholdBytes();
+        }
+        return (session.document != nullptr
+                && session.document->sizeMode() == Document::SizeMode::Fast)
+            || liveChars >= Document::fastThresholdBytes();
     }
-    if (session.editor != nullptr && session.editor->document() != nullptr
-        && static_cast<qint64>(session.editor->document()->characterCount())
-            >= Document::fastThresholdBytes()) {
-        return true;
-    }
-    return false;
+    return session.document != nullptr
+        && session.document->sizeMode() == Document::SizeMode::Fast;
 }
 
 bool MainWindow::currentTabIsFast() const
@@ -1900,7 +1954,17 @@ void MainWindow::changeEvent(QEvent *event)
             }
         }
         if (m_preview != nullptr && !m_preview->isHidden()) {
-            applyPreviewDocument();
+            const QString previousChrome = m_previewChromeKey;
+            applyPreviewTheme();
+            if (m_previewChromeKey != previousChrome) {
+                QTimer::singleShot(0, this, [this]() {
+                    if (m_preview == nullptr || m_preview->isHidden()) {
+                        return;
+                    }
+                    m_previewAppliedHtml.clear();
+                    applyPreviewDocument();
+                });
+            }
         }
     }
 }
