@@ -57,6 +57,8 @@ private:
         Document *document = nullptr;
         TabButton *button = nullptr;
         MarkdownHighlighter *highlighter = nullptr;
+        mutable qint64 utf8ByteCache = -1;
+        mutable int utf8Revision = -1;
     };
 
     void setupWindowChrome();
@@ -72,9 +74,11 @@ private:
     void renderPreview();
     void applyPreviewTheme();
     void applyPreviewDocument();
+    void applyPreviewSurfaceFill();
     QString previewStyleSheet() const;
     QString previewChromeKey() const;
     QString previewBodyHtml() const;
+    qint64 editorUtf8Bytes(int index) const;
     void syncSidebar();
     void applyTitleRowInsets();
     void updateResizeFrame();

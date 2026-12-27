@@ -37,6 +37,7 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <QTextLayout>
 #include <QTimer>
 #include <QStatusBar>
@@ -170,6 +171,47 @@ bool colorNear(const QColor &got, const QColor &want, int slop)
 {
     return qAbs(got.red() - want.red()) <= slop && qAbs(got.green() - want.green()) <= slop
         && qAbs(got.blue() - want.blue()) <= slop;
+}
+
+int countExactRgb(const QImage &image, const QColor &want)
+{
+    const QRgb target = want.rgb();
+    int hits = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (image.pixel(x, y) == target) {
+                ++hits;
+            }
+        }
+    }
+    return hits;
+}
+
+QString previewChromeError(QTextBrowser *preview, Qt::ColorScheme scheme)
+{
+    Theme::apply(scheme);
+    QTest::qWait(120);
+    QCoreApplication::processEvents();
+    const QImage grab = preview->grab().toImage();
+    if (grab.isNull()) {
+        return QStringLiteral("FAIL markdownPreview grab is null");
+    }
+    const QPalette pal = Theme::paletteFor(scheme);
+    const QColor surface = Theme::surfaceBg(pal);
+    const QColor midlight = pal.color(QPalette::Active, QPalette::Midlight);
+    const int surfaceHits = countExactRgb(grab, surface);
+    const int hairlineHits = countExactRgb(grab, midlight);
+    if (surfaceHits <= 0) {
+        return QStringLiteral("FAIL preview surfaceBg %1 hits=%2")
+            .arg(surface.name())
+            .arg(surfaceHits);
+    }
+    if (hairlineHits <= 0) {
+        return QStringLiteral("FAIL preview Midlight %1 hits=%2")
+            .arg(midlight.name())
+            .arg(hairlineHits);
+    }
+    return {};
 }
 
 int colorDist2(const QColor &a, const QColor &b)
@@ -1806,6 +1848,16 @@ void ShellTest::u5bSidebarAndPreview()
     }
     QVERIFY2(heading, "FAIL MarkdownHighlighter did not mark # Heading as a heading");
 
+    editor->setPlainText(QStringLiteral(
+        "# heading\n\n`code`\n\n> quote\n\n| a | b |\n| --- | --- |\n| c | d |\n\n"
+        "[link](https://example.com)\n"));
+    QVERIFY(QTest::qWaitFor(
+        [&]() { return preview->toHtml().contains(QLatin1String("table")); }, 800));
+    const QString darkChrome = previewChromeError(preview, Qt::ColorScheme::Dark);
+    QVERIFY2(darkChrome.isEmpty(), qPrintable(darkChrome));
+    const QString lightChrome = previewChromeError(preview, Qt::ColorScheme::Light);
+    QVERIFY2(lightChrome.isEmpty(), qPrintable(lightChrome));
+
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("huge.md"));
@@ -1878,6 +1930,44 @@ void ShellTest::u5bSidebarAndPreview()
         QVERIFY(!pastePreview->isHidden());
         QVERIFY(pastePreview->toPlainText().contains(
             QStringLiteral("Preview unavailable for large files")));
+    }
+
+    {
+        MainWindow utfWindow;
+        const QString utfPath = dir.filePath(QStringLiteral("utf8-fast.md"));
+        QFile utfFile(utfPath);
+        QVERIFY(utfFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QByteArray chunk;
+        chunk.reserve(1024 * 1024);
+        while (chunk.size() + 2 <= 1024 * 1024) {
+            chunk.append('\xC2');
+            chunk.append('\xA9');
+        }
+        qint64 remaining = Document::fastThresholdBytes();
+        while (remaining > 0) {
+            const qint64 n = qMin(remaining, static_cast<qint64>(chunk.size()));
+            QVERIFY(utfFile.write(chunk.constData(), static_cast<int>(n)) == n);
+            remaining -= n;
+        }
+        utfFile.close();
+        QString utfError;
+        QVERIFY2(utfWindow.loadFromPath(utfPath, &utfError), qPrintable(utfError));
+        QVERIFY2(!utfWindow.highlightingEnabled(),
+                 "FAIL 50 MiB multi-byte UTF-8 load left Fast mode");
+        auto *utfEditor = utfWindow.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+        QVERIFY(utfEditor != nullptr);
+        QTextCursor cursor = utfEditor->textCursor();
+        cursor.movePosition(QTextCursor::Start);
+        cursor.insertText(QStringLiteral("x"));
+        utfEditor->setTextCursor(cursor);
+        QCoreApplication::processEvents();
+        QVERIFY2(!utfWindow.highlightingEnabled(),
+                 "FAIL 50 MiB multi-byte UTF-8 file left Fast mode after a 1-char edit");
+        utfEditor->selectAll();
+        utfEditor->insertPlainText(QStringLiteral("# shrunk"));
+        QCoreApplication::processEvents();
+        QVERIFY2(utfWindow.highlightingEnabled(),
+                 "FAIL 50 MiB multi-byte UTF-8 file stayed in Fast mode after shrinking");
     }
 }
 

@@ -48,9 +48,13 @@
 #include <QSplitterHandle>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QBrush>
+#include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QTextTable>
+#include <QTextTableFormat>
 #include <QTimer>
 #include <QVariant>
 #include <QToolButton>
@@ -86,6 +90,32 @@ QList<QKeySequence> shortcutsWithPreferred(const QKeySequence &preferred,
         }
     }
     return sequences;
+}
+
+void applyPreviewHairlines(QTextFrame *frame, const QColor &midlight)
+{
+    if (frame == nullptr) {
+        return;
+    }
+    if (auto *table = qobject_cast<QTextTable *>(frame)) {
+        QTextTableFormat format = table->format();
+        format.setBorder(1);
+        format.setBorderBrush(QBrush(midlight));
+        format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+        table->setFormat(format);
+    } else if (frame->parentFrame() != nullptr) {
+        QTextFrameFormat format = frame->frameFormat();
+        if (format.leftMargin() > 0 || format.border() > 0) {
+            format.setBorder(1);
+            format.setBorderBrush(QBrush(midlight));
+            format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            frame->setFrameFormat(format);
+        }
+    }
+    const QList<QTextFrame *> children = frame->childFrames();
+    for (QTextFrame *child : children) {
+        applyPreviewHairlines(child, midlight);
+    }
 }
 
 QIcon sidebarModifiedIcon(const QPalette &palette)
@@ -1146,12 +1176,36 @@ void MainWindow::applyPreviewTheme()
     QTextDocument *doc = m_preview->document();
     if (doc != nullptr) {
         doc->setDefaultStyleSheet(previewStyleSheet());
-        QTextFrame *root = doc->rootFrame();
-        if (root != nullptr) {
-            QTextFrameFormat format = root->frameFormat();
-            format.setBackground(Theme::surfaceBg(pal));
-            root->setFrameFormat(format);
-        }
+    }
+}
+
+void MainWindow::applyPreviewSurfaceFill()
+{
+    if (m_preview == nullptr) {
+        return;
+    }
+    const QPalette pal = palette();
+    const QColor bg = Theme::surfaceBg(pal);
+    const QColor midlight = pal.color(QPalette::Active, QPalette::Midlight);
+    QPalette previewPal = pal;
+    previewPal.setColor(QPalette::Base, bg);
+    previewPal.setColor(QPalette::Window, bg);
+    m_preview->setPalette(previewPal);
+    if (m_preview->viewport() != nullptr) {
+        m_preview->viewport()->setAutoFillBackground(true);
+        m_preview->viewport()->setPalette(previewPal);
+    }
+    QTextDocument *doc = m_preview->document();
+    if (doc == nullptr) {
+        return;
+    }
+    doc->setDocumentMargin(0);
+    QTextFrame *root = doc->rootFrame();
+    if (root != nullptr) {
+        QTextFrameFormat format = root->frameFormat();
+        format.setBackground(bg);
+        root->setFrameFormat(format);
+        applyPreviewHairlines(root, midlight);
     }
 }
 
@@ -1162,14 +1216,11 @@ void MainWindow::applyPreviewDocument()
     }
     applyPreviewTheme();
     const QString html = previewBodyHtml();
-    if (html == m_previewAppliedHtml) {
-        return;
+    if (html != m_previewAppliedHtml) {
+        m_previewAppliedHtml = html;
+        m_preview->setHtml(html);
     }
-    m_previewAppliedHtml = html;
-    m_preview->setHtml(html);
-    if (m_preview->document() != nullptr) {
-        m_preview->document()->setDocumentMargin(0);
-    }
+    applyPreviewSurfaceFill();
 }
 
 QString MainWindow::previewStyleSheet() const
@@ -1188,15 +1239,16 @@ QString MainWindow::previewStyleSheet() const
     css += QStringLiteral(";margin:0;padding:28px 32px;font-family:sans-serif;}");
     css += QStringLiteral("code,pre{background-color:");
     css += code;
-    css += QStringLiteral(";border:1px solid ");
-    css += line;
     css += QStringLiteral(";}");
-    css += QStringLiteral("blockquote{border-left:3px solid ");
-    css += line;
-    css += QStringLiteral(";margin:0;padding-left:12px;}");
-    css += QStringLiteral("table,th,td{border:1px solid ");
+    css += QStringLiteral("blockquote{margin:0;padding-left:12px;}");
+    css += QStringLiteral("table,th,td{border-width:1px;border-style:solid;border-color:");
     css += line;
     css += QStringLiteral(";border-collapse:collapse;}");
+    css += QStringLiteral("hr{background-color:");
+    css += line;
+    css += QStringLiteral(";color:");
+    css += line;
+    css += QStringLiteral(";height:1px;border-width:0;}");
     css += QStringLiteral("a{color:");
     css += link;
     css += QStringLiteral(";}");
@@ -1497,13 +1549,21 @@ bool MainWindow::loadFromPath(const QString &path, QString *error)
     session.document->setPath(path);
     session.document->setDirty(false);
     applyEditorPolicy(index);
-    const QSignalBlocker blocker(session.editor);
-    session.editor->setPlainText(session.document->text());
-    session.editor->document()->setModified(false);
+    {
+        const QSignalBlocker editorBlocker(session.editor);
+        const QSignalBlocker documentBlocker(session.editor->document());
+        session.editor->setPlainText(session.document->text());
+        session.editor->document()->setModified(false);
+    }
+    session.document->setDirty(false);
+    session.utf8ByteCache = -1;
+    session.utf8Revision = -1;
     applyEditorPolicy(index);
     updateTabTitle(index);
     updateWindowTitle();
-    updateSaveEnabled();
+    if (m_saveAction != nullptr) {
+        m_saveAction->setEnabled(false);
+    }
     if (session.button != nullptr) {
         session.button->update();
     }
@@ -1857,18 +1917,47 @@ bool MainWindow::tabIsFast(int index) const
         return false;
     }
     const TabSession &session = m_tabs[index];
-    if (session.editor != nullptr && session.editor->document() != nullptr) {
-        const qint64 liveChars =
-            static_cast<qint64>(session.editor->document()->characterCount());
-        if (session.document != nullptr && session.document->isDirty()) {
-            return liveChars >= Document::fastThresholdBytes();
-        }
-        return (session.document != nullptr
-                && session.document->sizeMode() == Document::SizeMode::Fast)
-            || liveChars >= Document::fastThresholdBytes();
+    if (session.editor == nullptr || session.editor->document() == nullptr) {
+        return session.document != nullptr
+            && session.document->sizeMode() == Document::SizeMode::Fast;
     }
-    return session.document != nullptr
-        && session.document->sizeMode() == Document::SizeMode::Fast;
+    const qint64 chars = static_cast<qint64>(session.editor->document()->characterCount());
+    if (chars >= Document::fastThresholdBytes()) {
+        return true;
+    }
+    if (chars * 3 < Document::fastThresholdBytes()) {
+        return false;
+    }
+    if (session.document == nullptr || !session.document->isDirty()) {
+        return session.document != nullptr
+            && session.document->sizeMode() == Document::SizeMode::Fast;
+    }
+    return editorUtf8Bytes(index) >= Document::fastThresholdBytes();
+}
+
+qint64 MainWindow::editorUtf8Bytes(int index) const
+{
+    const TabSession &session = m_tabs[index];
+    QTextDocument *doc = session.editor->document();
+    const int revision = doc->revision();
+    if (session.utf8Revision == revision && session.utf8ByteCache >= 0) {
+        return session.utf8ByteCache;
+    }
+    qint64 bytes = 0;
+    const int newlineBytes =
+        session.document != nullptr
+                && session.document->lineEnding() == FileLoader::LineEnding::Crlf
+            ? 2
+            : 1;
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+        bytes += static_cast<qint64>(block.text().toUtf8().size());
+        if (block.next().isValid()) {
+            bytes += newlineBytes;
+        }
+    }
+    session.utf8ByteCache = bytes;
+    session.utf8Revision = revision;
+    return bytes;
 }
 
 bool MainWindow::currentTabIsFast() const
