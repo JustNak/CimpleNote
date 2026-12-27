@@ -125,6 +125,10 @@ set_source_files_properties(
 set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/resources/icons/panel-left-close.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/panel-left-close.svg")
 set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/file-code.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/file-code.svg")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/resources/icons/file-text.svg" PROPERTIES QT_RESOURCE_ALIAS "icons/file-text.svg")
+set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/resources/style/app.qss" PROPERTIES QT_RESOURCE_ALIAS "style/app.qss")
 qt_add_resources(cimplenote_window cimplenote_resources
     PREFIX "/"
@@ -134,6 +138,8 @@ qt_add_resources(cimplenote_window cimplenote_resources
         "${CMAKE_SOURCE_DIR}/resources/icons/x.svg"
         "${CMAKE_SOURCE_DIR}/resources/icons/panel-left.svg"
         "${CMAKE_SOURCE_DIR}/resources/icons/panel-left-close.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/file-code.svg"
+        "${CMAKE_SOURCE_DIR}/resources/icons/file-text.svg"
         "${CMAKE_SOURCE_DIR}/resources/style/app.qss")
 cimplenote_configure_target(cimplenote_window)
 
