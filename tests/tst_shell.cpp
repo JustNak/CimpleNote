@@ -214,6 +214,26 @@ QString previewChromeError(QTextBrowser *preview, Qt::ColorScheme scheme)
     return {};
 }
 
+QString isolatedQuoteMidlightError(QTextBrowser *preview, Qt::ColorScheme scheme)
+{
+    Theme::apply(scheme);
+    QTest::qWait(120);
+    QCoreApplication::processEvents();
+    const QImage grab = preview->grab().toImage();
+    if (grab.isNull()) {
+        return QStringLiteral("FAIL isolated blockquote grab is null");
+    }
+    const QColor midlight =
+        Theme::paletteFor(scheme).color(QPalette::Active, QPalette::Midlight);
+    const int hairlineHits = countExactRgb(grab, midlight);
+    if (hairlineHits <= 0) {
+        return QStringLiteral("FAIL isolated blockquote Midlight %1 hits=%2")
+            .arg(midlight.name())
+            .arg(hairlineHits);
+    }
+    return {};
+}
+
 int colorDist2(const QColor &a, const QColor &b)
 {
     const int dr = a.red() - b.red();
@@ -1858,6 +1878,18 @@ void ShellTest::u5bSidebarAndPreview()
     const QString lightChrome = previewChromeError(preview, Qt::ColorScheme::Light);
     QVERIFY2(lightChrome.isEmpty(), qPrintable(lightChrome));
 
+    editor->setPlainText(QStringLiteral("> quote\n"));
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            return !preview->toHtml().contains(QLatin1String("heading"))
+                && preview->toPlainText().contains(QStringLiteral("quote"));
+        },
+        800));
+    const QString darkQuote = isolatedQuoteMidlightError(preview, Qt::ColorScheme::Dark);
+    QVERIFY2(darkQuote.isEmpty(), qPrintable(darkQuote));
+    const QString lightQuote = isolatedQuoteMidlightError(preview, Qt::ColorScheme::Light);
+    QVERIFY2(lightQuote.isEmpty(), qPrintable(lightQuote));
+
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("huge.md"));
@@ -1956,6 +1988,12 @@ void ShellTest::u5bSidebarAndPreview()
                  "FAIL 50 MiB multi-byte UTF-8 load left Fast mode");
         auto *utfEditor = utfWindow.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
         QVERIFY(utfEditor != nullptr);
+        auto *utfDoc = utfWindow.findChild<Document *>();
+        QVERIFY(utfDoc != nullptr);
+        QVERIFY2(!utfDoc->isDirty(),
+                 "FAIL Fast loadFromPath left Document dirty");
+        QVERIFY2(!utfEditor->document()->isModified(),
+                 "FAIL Fast loadFromPath left QTextDocument modified");
         QTextCursor cursor = utfEditor->textCursor();
         cursor.movePosition(QTextCursor::Start);
         cursor.insertText(QStringLiteral("x"));

@@ -1240,7 +1240,11 @@ QString MainWindow::previewStyleSheet() const
     css += QStringLiteral("code,pre{background-color:");
     css += code;
     css += QStringLiteral(";}");
-    css += QStringLiteral("blockquote{margin:0;padding-left:12px;}");
+    css += QStringLiteral(
+        "blockquote{margin-left:16px;margin-top:0;margin-right:0;margin-bottom:0;"
+        "padding-left:12px;border-width:0 0 0 3px;border-style:solid;border-color:");
+    css += line;
+    css += QStringLiteral(";}");
     css += QStringLiteral("table,th,td{border-width:1px;border-style:solid;border-color:");
     css += line;
     css += QStringLiteral(";border-collapse:collapse;}");
@@ -1272,7 +1276,10 @@ QString MainWindow::previewBodyHtml() const
         return QStringLiteral(
             "<p class=\"preview-unavailable\">Preview unavailable for large files</p>");
     }
-    return m_previewBody;
+    QString html = m_previewBody;
+    html.replace(QLatin1String("<blockquote>"), QLatin1String("<table><tr><td>"));
+    html.replace(QLatin1String("</blockquote>"), QLatin1String("</td></tr></table>"));
+    return html;
 }
 
 void MainWindow::syncSidebar()
@@ -1547,18 +1554,16 @@ bool MainWindow::loadFromPath(const QString &path, QString *error)
     TabSession &session = m_tabs[index];
     session.document->setUtf8(loaded.utf8, loaded.lineEnding);
     session.document->setPath(path);
-    session.document->setDirty(false);
-    applyEditorPolicy(index);
+    session.utf8ByteCache = -1;
+    session.utf8Revision = -1;
     {
         const QSignalBlocker editorBlocker(session.editor);
         const QSignalBlocker documentBlocker(session.editor->document());
         session.editor->setPlainText(session.document->text());
+        applyEditorPolicy(index);
         session.editor->document()->setModified(false);
+        session.document->setDirty(false);
     }
-    session.document->setDirty(false);
-    session.utf8ByteCache = -1;
-    session.utf8Revision = -1;
-    applyEditorPolicy(index);
     updateTabTitle(index);
     updateWindowTitle();
     if (m_saveAction != nullptr) {

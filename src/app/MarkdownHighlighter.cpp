@@ -48,8 +48,11 @@ void MarkdownHighlighter::setEnabled(bool enabled)
     }
     m_enabled = enabled;
     ++m_rehighlightGeneration;
-    if (document() != nullptr) {
+    QTextDocument *doc = document();
+    if (doc != nullptr) {
+        const bool wasModified = doc->isModified();
         rehighlight();
+        doc->setModified(wasModified);
     }
 }
 
@@ -66,10 +69,12 @@ void MarkdownHighlighter::applyPalette(const QPalette &palette)
     if (!m_enabled || doc == nullptr || doc->isEmpty()) {
         return;
     }
+    const bool wasModified = doc->isModified();
     const int chars = doc->characterCount();
     const int blocks = doc->blockCount();
     if (chars <= kSyncRehighlightChars || blocks <= kSyncRehighlightBlocks) {
         rehighlight();
+        doc->setModified(wasModified);
         return;
     }
     const quint64 generation = m_rehighlightGeneration;
@@ -80,6 +85,7 @@ void MarkdownHighlighter::applyPalette(const QPalette &palette)
         block = block.next();
         ++done;
     }
+    doc->setModified(wasModified);
     if (block.isValid()) {
         scheduleRehighlightChunk(block.position(), generation);
     }
@@ -95,6 +101,7 @@ void MarkdownHighlighter::scheduleRehighlightChunk(int position, quint64 generat
         if (doc == nullptr) {
             return;
         }
+        const bool wasModified = doc->isModified();
         QTextBlock block = doc->findBlock(position);
         int done = 0;
         while (block.isValid() && done < kRehighlightChunkBlocks) {
@@ -102,6 +109,7 @@ void MarkdownHighlighter::scheduleRehighlightChunk(int position, quint64 generat
             block = block.next();
             ++done;
         }
+        doc->setModified(wasModified);
         if (block.isValid()) {
             scheduleRehighlightChunk(block.position(), generation);
         }
