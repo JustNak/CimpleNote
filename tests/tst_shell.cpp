@@ -17,12 +17,13 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QCursor>
 #include <QEvent>
 #include <QImage>
 #include <QKeySequence>
+#include <QPaintDevice>
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPointF>
@@ -55,6 +56,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QWidget>
+#include <QtMath>
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
@@ -325,12 +327,37 @@ int colorDist2(const QColor &a, const QColor &b)
     return dr * dr + dg * dg + db * db;
 }
 
-int chromeTitleWidth(const QString &title)
+int chromeTitleWidth(const QString &title, const QPaintDevice *device)
 {
     QFont font = QApplication::font();
     font.setPixelSize(12);
     font.setWeight(QFont::Medium);
-    return QFontMetrics(font).horizontalAdvance(title);
+    return qCeil(QFontMetricsF(font, device).horizontalAdvance(title));
+}
+
+QRect deviceInkToLogical(int minX, int minY, int maxX, int maxY, qreal dpr, const QPoint &origin)
+{
+    const int left = qFloor(static_cast<qreal>(minX) / dpr) - origin.x();
+    const int top = qFloor(static_cast<qreal>(minY) / dpr) - origin.y();
+    const int right = qFloor(static_cast<qreal>(maxX + 1) / dpr) - origin.x() - 1;
+    const int bottom = qFloor(static_cast<qreal>(maxY + 1) / dpr) - origin.y() - 1;
+    return QRect(QPoint(left, top), QPoint(right, bottom));
+}
+
+QWidget *visibleMovingTab(QTabBar *tabBar)
+{
+    const QObjectList kids = tabBar->children();
+    for (QObject *object : kids) {
+        auto *widget = qobject_cast<QWidget *>(object);
+        if (widget == nullptr || !widget->isVisible()) {
+            continue;
+        }
+        if (qobject_cast<QAbstractButton *>(widget) != nullptr) {
+            continue;
+        }
+        return widget;
+    }
+    return nullptr;
 }
 
 QRect mapTabRectToWindow(QWidget &window, QTabBar *tabBar, const QRect &tab)
@@ -374,11 +401,7 @@ QRect scanPaintedPill(QWidget &window, QTabBar *tabBar, int index, const QImage 
         return {};
     }
     const QPoint origin = tabBar->mapTo(&window, QPoint(0, 0));
-    const int left = qRound(static_cast<qreal>(minX) / dpr) - origin.x();
-    const int top = qRound(static_cast<qreal>(minY) / dpr) - origin.y();
-    const int right = qRound(static_cast<qreal>(maxX) / dpr) - origin.x();
-    const int bottom = qRound(static_cast<qreal>(maxY) / dpr) - origin.y();
-    return QRect(QPoint(left, top), QPoint(right, bottom));
+    return deviceInkToLogical(minX, minY, maxX, maxY, dpr, origin);
 }
 
 bool isTitleInkPixel(const QColor &pixel, const QColor &text, const QColor &light, const QColor &frame)
@@ -413,24 +436,27 @@ void scanTitleInkRange(QWidget &window, QTabBar *tabBar, int index, const QImage
     const int y0 = qBound(0, qRound(static_cast<qreal>(inWindow.top()) * dpr), image.height() - 1);
     const int x1 = qBound(0, qRound(static_cast<qreal>(inWindow.right() + 1) * dpr), image.width());
     const int y1 = qBound(0, qRound(static_cast<qreal>(inWindow.bottom() + 1) * dpr), image.height());
+    int minPx = image.width();
+    int maxPx = -1;
     for (int py = y0; py < y1; ++py) {
         for (int px = x0; px < x1; ++px) {
-            const int tabX = qRound(static_cast<qreal>(px) / dpr) - origin.x();
-            const int tabY = qRound(static_cast<qreal>(py) / dpr) - origin.y();
+            const int tabX = qFloor(static_cast<qreal>(px) / dpr) - origin.x();
+            const int tabY = qFloor(static_cast<qreal>(py) / dpr) - origin.y();
             if (slot.contains(tabX, tabY)) {
                 continue;
             }
             if (!isTitleInkPixel(image.pixelColor(px, py), text, light, frame)) {
                 continue;
             }
-            if (*leftmost < 0 || tabX < *leftmost) {
-                *leftmost = tabX;
-            }
-            if (tabX > *rightmost) {
-                *rightmost = tabX;
-            }
+            minPx = qMin(minPx, px);
+            maxPx = qMax(maxPx, px);
         }
     }
+    if (maxPx < 0) {
+        return;
+    }
+    *leftmost = qFloor(static_cast<qreal>(minPx) / dpr) - origin.x();
+    *rightmost = qFloor(static_cast<qreal>(maxPx + 1) / dpr) - origin.x() - 1;
 }
 
 bool slotHasXInk(QWidget &window, QTabBar *tabBar, int /*index*/, const QImage &image, const QRect &slot)
@@ -490,7 +516,7 @@ void assertSection1013Tab(QWidget &window, QTabBar *tabBar, int index, const QSt
         QCOMPARE(button->markerState(), QStringLiteral("disc"));
     }
 
-    const int titleWidth = chromeTitleWidth(title);
+    const int titleWidth = chromeTitleWidth(title, tabBar);
     const int expectedWidth = qBound(80, titleWidth + 46, 200);
     const QRect tab = tabBar->tabRect(index);
     qInfo().noquote() << "section1013" << title << "titleWidth" << titleWidth << "expectedWidth"
@@ -505,20 +531,13 @@ void assertSection1013Tab(QWidget &window, QTabBar *tabBar, int index, const QSt
     const QImage image = window.grab().toImage();
     QVERIFY2(!image.isNull(), qPrintable(QStringLiteral("FAIL grab for %1").arg(title)));
     const QRect expectedPill = tab.adjusted(2, 4, -2, -4);
-    const QRect scanned = scanPaintedPill(window, tabBar, index, image);
-    qInfo().noquote() << "section1013" << title << "scannedPill" << scanned << "expectedPill"
+    const QRect pill = scanPaintedPill(window, tabBar, index, image);
+    qInfo().noquote() << "section1013" << title << "scannedPill" << pill << "expectedPill"
                       << expectedPill << "button" << button->geometry() << "dpr"
                       << image.devicePixelRatio();
-    QVERIFY2(scanned.isValid(), qPrintable(QStringLiteral("FAIL no Light pill for %1").arg(title)));
-    assertRectNear(scanned, expectedPill, qPrintable(title));
+    QVERIFY2(pill.isValid(), qPrintable(QStringLiteral("FAIL no Light pill for %1").arg(title)));
+    assertRectNear(pill, expectedPill, qPrintable(title));
 
-    QRect pill = scanned;
-    if (qAbs(scanned.left() - expectedPill.left()) <= 1
-        && qAbs(scanned.top() - expectedPill.top()) <= 1
-        && qAbs(scanned.right() - expectedPill.right()) <= 1
-        && qAbs(scanned.bottom() - expectedPill.bottom()) <= 1) {
-        pill = expectedPill;
-    }
     const QRect slot(pill.right() + 1 - 24,
                      tab.top() + (tab.height() - 16) / 2,
                      16,
@@ -536,27 +555,33 @@ void assertSection1013Tab(QWidget &window, QTabBar *tabBar, int index, const QSt
                             .arg(leftInk)
                             .arg(pill.left() + 12)
                             .arg(pill.left() + 14)));
-    if (expectElided) {
-        QVERIFY2(rightInk < slot.left() - 5,
-                 qPrintable(QStringLiteral("%1 elided title ink %2 at or right of slot.left()-5=%3")
-                                .arg(title)
-                                .arg(rightInk)
-                                .arg(slot.left() - 5)));
-    } else if (tab.width() > 80) {
-        if (qAbs(image.devicePixelRatio() - 1.0) < 0.01) {
+    QFont titleFont = QApplication::font();
+    titleFont.setPixelSize(12);
+    titleFont.setWeight(QFont::Medium);
+    const QFontMetrics titleMetrics(titleFont, tabBar);
+    const int maxTitle = qMax(0, pill.width() - 42);
+    const QString drawn = titleMetrics.elidedText(title, Qt::ElideRight, maxTitle);
+    if (!expectElided) {
+        QVERIFY2(drawn == title && !drawn.contains(QChar(0x2026)),
+                 qPrintable(QStringLiteral("%1 painted elided as %2 maxTitle=%3")
+                                .arg(title, drawn)
+                                .arg(maxTitle)));
+        if (tab.width() > 80) {
             QVERIFY2(rightInk >= slot.left() - 9 && rightInk <= slot.left() - 6,
                      qPrintable(QStringLiteral("%1 rightmost title ink %2 want %3..%4")
                                     .arg(title)
                                     .arg(rightInk)
                                     .arg(slot.left() - 9)
                                     .arg(slot.left() - 6)));
-        } else {
-            QVERIFY2(rightInk < slot.left() - 5,
-                     qPrintable(QStringLiteral("%1 scaled title ink %2 at or right of slot.left()-5=%3")
-                                    .arg(title)
-                                    .arg(rightInk)
-                                    .arg(slot.left() - 5)));
         }
+    } else {
+        QVERIFY2(drawn != title || drawn.contains(QChar(0x2026)),
+                 qPrintable(QStringLiteral("%1 long title was not elided").arg(title.left(16))));
+        QVERIFY2(rightInk < slot.left() - 5,
+                 qPrintable(QStringLiteral("%1 elided title ink %2 at or right of slot.left()-5=%3")
+                                .arg(title.left(16))
+                                .arg(rightInk)
+                                .arg(slot.left() - 5)));
     }
 }
 
@@ -1035,7 +1060,11 @@ private slots:
     void section1010Polish();
     void section1011SidebarToggle();
     void section1013TabClosePlacement();
+    void section1013HidpiTabLayout();
     void section1014TitleRowGap();
+
+private:
+    void assertSection1013Window(MainWindow &window);
 };
 
 void ShellTest::initTestCase()
@@ -1495,14 +1524,81 @@ void ShellTest::tabReorderKeepsStack()
     const QRect to = tabBar->tabRect(1);
     QTest::mousePress(tabBar, Qt::LeftButton, Qt::NoModifier, from.center());
     const int steps = 12;
+    bool sawMovingTab = false;
     for (int step = 1; step <= steps; ++step) {
         const QPoint pos = from.center() + QPoint(((to.center().x() + to.width()) - from.center().x()) * step / steps, 0);
         QTest::mouseMove(tabBar, pos);
         QCoreApplication::processEvents();
+        if (step != steps / 2) {
+            continue;
+        }
+        QWidget *moving = visibleMovingTab(tabBar);
+        QVERIFY2(moving != nullptr, "FAIL no moving tab widget mid-drag");
+        QVERIFY(moving->isVisible());
+        sawMovingTab = true;
+        const QImage dragImage = moving->grab().toImage();
+        QVERIFY2(!dragImage.isNull(), "FAIL moving tab grab is null");
+        const QColor light = tabBar->palette().color(QPalette::Light);
+        bool hasPill = false;
+        for (int y = 0; y < dragImage.height() && !hasPill; ++y) {
+            for (int x = 0; x < dragImage.width(); ++x) {
+                if (colorNear(dragImage.pixelColor(x, y), light, 8)) {
+                    hasPill = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(hasPill, "FAIL dragged tab has no Light pill");
+        int dragIndex = -1;
+        for (int i = 0; i < tabBar->count(); ++i) {
+            if (tabBar->tabText(i) == QLatin1String("first")) {
+                dragIndex = i;
+                break;
+            }
+        }
+        QVERIFY2(dragIndex >= 0, "FAIL dragged tab title missing mid-drag");
+        auto *dragButton = tabButtonAt(tabBar, dragIndex);
+        QVERIFY(dragButton != nullptr);
+        const QRect tab = tabBar->tabRect(dragIndex);
+        const int xOff = qMax(0, (moving->width() - tab.width()) / 2);
+        const int yOff = qMax(0, (moving->height() - tab.height()) / 2);
+        const QRect dragged(moving->pos() + QPoint(xOff, yOff), tab.size());
+        const QRect movingPill = dragged.adjusted(2, 4, -2, -4);
+        const QRect wantSlot(movingPill.right() + 1 - 24,
+                             dragged.top() + (dragged.height() - 16) / 2,
+                             16,
+                             16);
+        QVERIFY2(qAbs(dragButton->geometry().x() - wantSlot.x()) <= 2
+                     && qAbs(dragButton->geometry().y() - wantSlot.y()) <= 2
+                     && dragButton->size() == wantSlot.size(),
+                 qPrintable(QStringLiteral("FAIL TabButton %1 want %2 mid-drag")
+                                .arg(QStringLiteral("%1,%2 %3x%4")
+                                         .arg(dragButton->x())
+                                         .arg(dragButton->y())
+                                         .arg(dragButton->width())
+                                         .arg(dragButton->height()),
+                                     QStringLiteral("%1,%2 %3x%4")
+                                         .arg(wantSlot.x())
+                                         .arg(wantSlot.y())
+                                         .arg(wantSlot.width())
+                                         .arg(wantSlot.height()))));
     }
+    QVERIFY2(sawMovingTab, "FAIL drag loop never reached the mid-drag check");
     QTest::mouseRelease(tabBar, Qt::LeftButton, Qt::NoModifier, to.center() + QPoint(to.width(), 0));
     QTest::qWait(80);
     QCoreApplication::processEvents();
+    QVERIFY2(visibleMovingTab(tabBar) == nullptr, "FAIL moving tab widget left after release");
+    for (int i = 0; i < tabBar->count(); ++i) {
+        auto *button = tabButtonAt(tabBar, i);
+        QVERIFY(button != nullptr);
+        const QRect tab = tabBar->tabRect(i);
+        const QRect pill = tab.adjusted(2, 4, -2, -4);
+        const QRect slot(pill.right() + 1 - 24,
+                         tab.top() + (tab.height() - 16) / 2,
+                         16,
+                         16);
+        QCOMPARE(button->geometry(), slot);
+    }
 
     QCOMPARE(tabBar->count(), 2);
     QCOMPARE(stack->count(), 2);
@@ -2896,9 +2992,8 @@ void ShellTest::section1011SidebarToggle()
     QCOMPARE(sidebar->width(), 180);
 }
 
-void ShellTest::section1013TabClosePlacement()
+void ShellTest::assertSection1013Window(MainWindow &window)
 {
-    Theme::apply(Qt::ColorScheme::Light);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString longPath = dir.filePath(QStringLiteral("long-title.txt"));
@@ -2907,11 +3002,6 @@ void ShellTest::section1013TabClosePlacement()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QVERIFY(file.write(QByteArray(300, 'W')) == 300);
     }
-
-    MainWindow window;
-    window.resize(800, 600);
-    window.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
 
     auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
     auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
@@ -2992,15 +3082,27 @@ void ShellTest::section1013TabClosePlacement()
     QCOMPARE(tabBar->tabText(stableIndex), QStringLiteral("Untitled"));
     const QRect beforeDirtyTab = tabBar->tabRect(stableIndex);
     const QRect beforeDirtyButton = tabButtonAt(tabBar, stableIndex)->geometry();
-    untitledEditor->document()->setModified(true);
+    untitledEditor->setFocus();
+    QTest::keyClicks(untitledEditor, QStringLiteral("Untitled"));
+    QTest::keyClick(untitledEditor, Qt::Key_Return);
+    QTest::keyClicks(untitledEditor, QStringLiteral("keep-dirty"));
     QCoreApplication::processEvents();
     QVERIFY(untitledEditor->document()->isModified());
     QCOMPARE(tabBar->tabText(stableIndex), QStringLiteral("Untitled"));
     QCOMPARE(tabButtonAt(tabBar, stableIndex)->markerState(), QStringLiteral("disc"));
     QCOMPARE(tabBar->tabRect(stableIndex), beforeDirtyTab);
     QCOMPARE(tabButtonAt(tabBar, stableIndex)->geometry(), beforeDirtyButton);
-    untitledEditor->document()->setModified(false);
+    int undoGuard = 0;
+    while (untitledEditor->document()->isModified()
+           && untitledEditor->document()->isUndoAvailable() && undoGuard < 32) {
+        untitledEditor->undo();
+        ++undoGuard;
+    }
     QCoreApplication::processEvents();
+    if (untitledEditor->document()->isModified()) {
+        QVERIFY2(window.saveToPath(dir.filePath(QStringLiteral("keep-untitled.txt")), &error),
+                 qPrintable(error));
+    }
     QVERIFY(!untitledEditor->document()->isModified());
     QCOMPARE(tabBar->tabText(stableIndex), QStringLiteral("Untitled"));
     QCOMPARE(tabBar->tabRect(stableIndex), beforeDirtyTab);
@@ -3013,10 +3115,24 @@ void ShellTest::section1013TabClosePlacement()
     QCOMPARE(tabBar->currentIndex(), 1);
     QCOMPARE(tabBar->tabRect(stableIndex), beforeSelectTab);
     QCOMPARE(tabButtonAt(tabBar, stableIndex)->geometry(), beforeSelectButton);
+}
+
+void ShellTest::section1013TabClosePlacement()
+{
+    Theme::apply(Qt::ColorScheme::Light);
+    {
+        MainWindow window;
+        window.resize(800, 600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+        assertSection1013Window(window);
+    }
 
     MainWindow shots;
     shots.resize(800, 600);
     shots.show();
+    shots.raise();
+    shots.activateWindow();
     QVERIFY(QTest::qWaitForWindowExposed(&shots, 5000));
     auto *shotBar = shots.findChild<QTabBar *>(QStringLiteral("tabBar"));
     auto *shotNew = shots.findChild<QToolButton *>(QStringLiteral("newTabButton"));
@@ -3090,8 +3206,26 @@ void ShellTest::section1013TabClosePlacement()
 
     Theme::apply(Qt::ColorScheme::Light);
     QTest::mouseMove(&shots, QPoint(400, 300));
-    QTest::mouseMove(&window, QPoint(400, 300));
     QCoreApplication::processEvents();
+}
+
+void ShellTest::section1013HidpiTabLayout()
+{
+    qreal dpr = 1.0;
+    if (QScreen *screen = QGuiApplication::primaryScreen()) {
+        dpr = screen->devicePixelRatio();
+    }
+    if (dpr < 1.5) {
+        QSKIP("devicePixelRatio >= 1.5 required to prove §10.13 tab layout at HiDPI");
+    }
+
+    Theme::apply(Qt::ColorScheme::Light);
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+    qInfo().noquote() << "section1013HidpiTabLayout dpr" << dpr;
+    assertSection1013Window(window);
 }
 
 void ShellTest::section1014TitleRowGap()

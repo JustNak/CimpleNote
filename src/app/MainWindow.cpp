@@ -23,6 +23,9 @@
 #include <QFrame>
 #include <QFont>
 #include <QFontDatabase>
+#include <QHoverEvent>
+#include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeySequence>
@@ -38,6 +41,7 @@
 #include <QPainterPath>
 #include <QPen>
 #include <QPixmap>
+#include <QPointer>
 #include <QPlainTextEdit>
 #include <QRegion>
 #include <QResizeEvent>
@@ -52,7 +56,6 @@
 #include <QStyleOptionViewItem>
 #include <QTabBar>
 #include <QBrush>
-#include <QFontMetrics>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
@@ -67,6 +70,7 @@
 #include <QPalette>
 #include <QWindow>
 #include <QtGlobal>
+#include <QtMath>
 
 #include <functional>
 #include <string>
@@ -451,10 +455,7 @@ public:
         setMouseTracking(true);
         setAttribute(Qt::WA_Hover, true);
         connect(this, &QTabBar::tabMoved, this, [this](int from, int to) {
-            if (m_pressedIndex == from) {
-                m_pressedIndex = to;
-            }
-            layoutTabButtons();
+            m_pressedIndex = movedIndex(from, to, m_pressedIndex);
         });
     }
 
@@ -480,30 +481,6 @@ protected:
         layoutTabButtons();
     }
 
-    void tabInserted(int index) override
-    {
-        QTabBar::tabInserted(index);
-        layoutTabButtons();
-    }
-
-    void tabRemoved(int index) override
-    {
-        QTabBar::tabRemoved(index);
-        layoutTabButtons();
-    }
-
-    void resizeEvent(QResizeEvent *event) override
-    {
-        QTabBar::resizeEvent(event);
-        layoutTabButtons();
-    }
-
-    void showEvent(QShowEvent *event) override
-    {
-        QTabBar::showEvent(event);
-        layoutTabButtons();
-    }
-
     void mousePressEvent(QMouseEvent *event) override
     {
         m_pressedIndex = tabAt(event->position().toPoint());
@@ -513,61 +490,95 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override
     {
         QTabBar::mouseMoveEvent(event);
-        layoutTabButtons();
-        update();
+        if (m_pressedIndex >= 0) {
+            watchMovingTab();
+            layoutTabButtons();
+            return;
+        }
+        setHoverFromBarPos(event->position().toPoint());
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
         QTabBar::mouseReleaseEvent(event);
         m_pressedIndex = -1;
+        m_movingTab.clear();
         layoutTabButtons();
-        update();
-    }
-
-    void leaveEvent(QEvent *event) override
-    {
-        QTabBar::leaveEvent(event);
         update();
     }
 
     void childEvent(QChildEvent *event) override
     {
         QTabBar::childEvent(event);
-        if (event->added()) {
-            if (auto *widget = qobject_cast<QWidget *>(event->child())) {
-                if (qobject_cast<QAbstractButton *>(widget) == nullptr) {
-                    widget->installEventFilter(this);
-                }
-            }
+        if (!event->added() || m_pressedIndex < 0) {
+            return;
         }
+        auto *widget = qobject_cast<QWidget *>(event->child());
+        if (widget == nullptr || qobject_cast<QAbstractButton *>(widget) != nullptr) {
+            return;
+        }
+        m_movingTab = widget;
+        widget->installEventFilter(this);
     }
 
     bool event(QEvent *event) override
     {
-        const bool result = QTabBar::event(event);
-        if (event->type() == QEvent::LayoutRequest || event->type() == QEvent::HoverMove
-            || event->type() == QEvent::HoverLeave) {
-            layoutTabButtons();
-            if (event->type() != QEvent::LayoutRequest) {
-                update();
+        switch (event->type()) {
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove:
+            if (m_pressedIndex < 0) {
+                setHoverFromBarPos(static_cast<QHoverEvent *>(event)->position().toPoint());
             }
+            break;
+        case QEvent::HoverLeave:
+        case QEvent::Leave:
+            scheduleHoverClear();
+            break;
+        default:
+            break;
         }
-        return result;
+        return QTabBar::event(event);
     }
 
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event->type() == QEvent::Paint) {
+        if (watched == m_movingTab && event->type() == QEvent::Paint) {
             auto *widget = qobject_cast<QWidget *>(watched);
-            if (widget != nullptr && qobject_cast<QAbstractButton *>(widget) == nullptr) {
+            const int dragIndex = draggingIndex();
+            if (widget != nullptr && dragIndex >= 0 && dragIndex < count()) {
                 QPainter painter(widget);
                 painter.setRenderHint(QPainter::Antialiasing, true);
-                const int index = m_pressedIndex >= 0 ? m_pressedIndex : currentIndex();
-                if (index >= 0 && index < count()) {
-                    paintTab(painter, index, QRect(QPoint(0, 0), widget->size()), true);
-                }
+                paintTab(painter, dragIndex, movingPaintRect(widget), true);
                 return true;
+            }
+        }
+        if (auto *button = qobject_cast<QAbstractButton *>(watched)) {
+            if (button->objectName() == QLatin1String("tabButton")) {
+                switch (event->type()) {
+                case QEvent::Enter:
+                case QEvent::HoverEnter:
+                case QEvent::MouseMove:
+                case QEvent::HoverMove: {
+                    const int index = indexOfTabButton(button);
+                    if (index >= 0) {
+                        setHoverIndex(index);
+                    }
+                    break;
+                }
+                case QEvent::Move:
+                case QEvent::Resize: {
+                    const int index = indexOfTabButton(button);
+                    if (index >= 0) {
+                        const QRect want = slotOnTab(draggedTabRect(movingTabWidget(), index));
+                        if (button->geometry() != want) {
+                            button->setGeometry(want);
+                        }
+                    }
+                    break;
+                }
+                default:
+                    break;
+                }
             }
         }
         return QTabBar::eventFilter(watched, event);
@@ -575,24 +586,12 @@ protected:
 
     void paintEvent(QPaintEvent *) override
     {
-        layoutTabButtons();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        QWidget *moving = nullptr;
-        const QObjectList kids = children();
-        for (QObject *object : kids) {
-            auto *widget = qobject_cast<QWidget *>(object);
-            if (widget == nullptr || !widget->isVisible()) {
-                continue;
-            }
-            if (qobject_cast<QAbstractButton *>(widget) != nullptr) {
-                continue;
-            }
-            moving = widget;
-            break;
-        }
+        QWidget *moving = movingTabWidget();
+        const int dragIndex = draggingIndex();
         for (int index = 0; index < count(); ++index) {
-            if (moving != nullptr && index == m_pressedIndex) {
+            if (moving != nullptr && index == dragIndex) {
                 continue;
             }
             paintTab(painter, index, tabRect(index), false);
@@ -608,14 +607,29 @@ private:
         return font;
     }
 
-    static int titleAdvance(const QString &text)
+    static int movedIndex(int from, int to, int index)
     {
-        return QFontMetrics(titleFont(QFont::Medium)).horizontalAdvance(text);
+        if (index < 0 || from == to) {
+            return index;
+        }
+        if (index == from) {
+            return to;
+        }
+        const int start = qMin(from, to);
+        const int end = qMax(from, to);
+        if (index >= start && index <= end) {
+            return index + (from < to ? -1 : 1);
+        }
+        return index;
     }
 
-    QRect slotRect(int index) const
+    int titleAdvance(const QString &text) const
     {
-        const QRect tab = tabRect(index);
+        return qCeil(QFontMetricsF(titleFont(QFont::Medium), this).horizontalAdvance(text));
+    }
+
+    static QRect slotOnTab(const QRect &tab)
+    {
         const QRect pill = tab.adjusted(2, 4, -2, -4);
         return QRect(pill.right() + 1 - 24,
                      tab.top() + (tab.height() - 16) / 2,
@@ -623,14 +637,159 @@ private:
                      16);
     }
 
+    QWidget *movingTabWidget() const
+    {
+        if (m_pressedIndex < 0) {
+            return nullptr;
+        }
+        if (m_movingTab != nullptr && m_movingTab->isVisible()) {
+            return m_movingTab;
+        }
+        const QObjectList kids = children();
+        for (QObject *object : kids) {
+            auto *widget = qobject_cast<QWidget *>(object);
+            if (widget == nullptr || !widget->isVisible()) {
+                continue;
+            }
+            if (qobject_cast<QAbstractButton *>(widget) != nullptr) {
+                continue;
+            }
+            return widget;
+        }
+        return nullptr;
+    }
+
+    QRect movingPaintRect(const QWidget *moving) const
+    {
+        const int dragIndex = draggingIndex();
+        if (moving == nullptr || dragIndex < 0 || dragIndex >= count()) {
+            return {};
+        }
+        const QSize tabSize = tabRect(dragIndex).size();
+        const int xOff = qMax(0, (moving->width() - tabSize.width()) / 2);
+        const int yOff = qMax(0, (moving->height() - tabSize.height()) / 2);
+        return QRect(QPoint(xOff, yOff), tabSize);
+    }
+
+    QRect draggedTabRect(QWidget *moving, int index) const
+    {
+        const QRect tab = tabRect(index);
+        if (moving == nullptr || index != draggingIndex()) {
+            return tab;
+        }
+        const int xOff = qMax(0, (moving->width() - tab.width()) / 2);
+        const int yOff = qMax(0, (moving->height() - tab.height()) / 2);
+        return QRect(moving->pos() + QPoint(xOff, yOff), tab.size());
+    }
+
+    void watchMovingTab()
+    {
+        QWidget *moving = movingTabWidget();
+        if (moving == nullptr || moving == m_movingTab) {
+            return;
+        }
+        m_movingTab = moving;
+        moving->installEventFilter(this);
+    }
+
+    int indexOfTabButton(QWidget *button) const
+    {
+        for (int index = 0; index < count(); ++index) {
+            if (tabButton(index, QTabBar::RightSide) == button) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    void setHoverIndex(int index)
+    {
+        if (m_hoverIndex == index) {
+            return;
+        }
+        const int previous = m_hoverIndex;
+        m_hoverIndex = index;
+        if (previous >= 0 && previous < count()) {
+            update(tabRect(previous));
+        }
+        if (index >= 0 && index < count()) {
+            update(tabRect(index));
+        }
+        if (previous < 0 || index < 0) {
+            update();
+        }
+    }
+
+    void setHoverFromBarPos(const QPoint &pos)
+    {
+        if (m_pressedIndex >= 0) {
+            return;
+        }
+        if (auto *button = qobject_cast<QAbstractButton *>(childAt(pos))) {
+            const int index = indexOfTabButton(button);
+            if (index >= 0) {
+                setHoverIndex(index);
+                return;
+            }
+        }
+        if (!rect().contains(pos)) {
+            return;
+        }
+        setHoverIndex(tabAt(pos));
+    }
+
+    void scheduleHoverClear()
+    {
+        if (m_pressedIndex >= 0) {
+            return;
+        }
+        QTimer::singleShot(0, this, [this]() {
+            if (m_pressedIndex >= 0) {
+                return;
+            }
+            if (underMouse()) {
+                return;
+            }
+            for (int index = 0; index < count(); ++index) {
+                QWidget *button = tabButton(index, QTabBar::RightSide);
+                if (button != nullptr && button->underMouse()) {
+                    return;
+                }
+            }
+            setHoverIndex(-1);
+        });
+    }
+
+    int draggingIndex() const
+    {
+        if (m_pressedIndex < 0 || movingTabWidget() == nullptr) {
+            return -1;
+        }
+        return m_pressedIndex;
+    }
+
     void layoutTabButtons()
     {
+        QWidget *moving = movingTabWidget();
+        const int dragIndex = draggingIndex();
         for (int index = 0; index < count(); ++index) {
             QWidget *button = tabButton(index, QTabBar::RightSide);
             if (button == nullptr) {
                 continue;
             }
-            button->setGeometry(slotRect(index));
+            if (!button->property("noteTabBarHoverFilter").toBool()) {
+                button->installEventFilter(this);
+                button->setAttribute(Qt::WA_Hover, true);
+                button->setMouseTracking(true);
+                button->setProperty("noteTabBarHoverFilter", true);
+            }
+            const QRect slot = slotOnTab(draggedTabRect(moving, index));
+            if (button->geometry() != slot) {
+                button->setGeometry(slot);
+            }
+            if (moving != nullptr && index == dragIndex) {
+                button->raise();
+            }
         }
     }
 
@@ -638,7 +797,7 @@ private:
     {
         const QRect pill = QRect(tab.topLeft(), tab.size()).adjusted(2, 4, -2, -4);
         const bool selected = moving || index == currentIndex();
-        const bool hovered = !moving && tabRect(index).contains(mapFromGlobal(QCursor::pos()));
+        const bool hovered = !moving && !selected && index == m_hoverIndex;
         if (selected || hovered) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(palette().color(QPalette::Light));
@@ -654,13 +813,19 @@ private:
         }
 
         const int maxTitle = qMax(0, pill.width() - 42);
-        const QString elided =
-            QFontMetrics(font).elidedText(tabText(index), Qt::ElideRight, maxTitle);
+        QPaintDevice *device = painter.device();
+        const QFontMetrics metrics(font, device != nullptr ? device : this);
+        QString title = tabText(index);
+        if (tab.width() >= 200) {
+            title = metrics.elidedText(title, Qt::ElideRight, maxTitle);
+        }
         const QRect textRect(pill.left() + 12, pill.top(), maxTitle, pill.height());
-        painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, elided);
+        painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, title);
     }
 
     int m_pressedIndex = -1;
+    int m_hoverIndex = -1;
+    QPointer<QWidget> m_movingTab;
 };
 
 class SidebarTabDelegate : public QStyledItemDelegate
