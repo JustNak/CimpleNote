@@ -1,3 +1,4 @@
+#include "Icons.h"
 #include "MainWindow.h"
 #include "Theme.h"
 
@@ -9,15 +10,18 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFont>
+#include <QIcon>
 #include <QImage>
 #include <QKeySequence>
 #include <QLatin1String>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QPalette>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPoint>
 #include <QRect>
+#include <QSize>
 #include <QString>
 #include <QTabBar>
 #include <QTest>
@@ -29,6 +33,7 @@
 #include <QToolButton>
 #include <QWidget>
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -36,6 +41,43 @@ namespace {
 QColor hexColor(const char *hex)
 {
     return QColor(QLatin1String(hex));
+}
+
+double wcagContrast(const QColor &a, const QColor &b)
+{
+    auto linear = [](int channel) {
+        const double srgb = static_cast<double>(channel) / 255.0;
+        return srgb <= 0.04045 ? srgb / 12.92 : std::pow((srgb + 0.055) / 1.055, 2.4);
+    };
+    auto luma = [&](const QColor &color) {
+        return 0.2126 * linear(color.red()) + 0.7152 * linear(color.green())
+            + 0.0722 * linear(color.blue());
+    };
+    const double l1 = luma(a);
+    const double l2 = luma(b);
+    const double lighter = l1 > l2 ? l1 : l2;
+    const double darker = l1 > l2 ? l2 : l1;
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+void assertButtonIconStroke(QToolButton *button,
+                            const QString &objectName,
+                            const QString &path,
+                            const QColor &color,
+                            QIcon::Mode mode)
+{
+    QVERIFY2(button != nullptr, qPrintable(objectName));
+    const QPixmap want = Icons::stroke(path, 16, color);
+    const qreal dpr = want.devicePixelRatio();
+    const QPixmap got = button->icon().pixmap(QSize(16, 16), dpr, mode);
+    QCOMPARE(got.devicePixelRatio(), dpr);
+    QVERIFY2(got.toImage() == want.toImage(),
+             qPrintable(QStringLiteral("%1 %2 %3 stroke=%4 pixmap mismatch at dpr=%5")
+                            .arg(objectName, path,
+                                 mode == QIcon::Disabled ? QStringLiteral("QIcon::Disabled")
+                                                         : QStringLiteral("QIcon::Normal"),
+                                 color.name())
+                            .arg(dpr)));
 }
 
 QColor sampleWindowPixel(QWidget &window, QWidget *widget, const QPoint &local)
@@ -369,6 +411,7 @@ private slots:
     void paletteMatchesLockedTable_data();
     void paletteMatchesLockedTable();
     void liveSwitchKeepsDocumentAndIsFast();
+    void mutedIconStrokeFollowsScheme();
     void largeDocumentFormatsFollowTheme();
 };
 
@@ -511,6 +554,93 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY2(lightNs < 50000000,
              qPrintable(QStringLiteral("Light theme switch took %1 ns").arg(lightNs)));
 #endif
+}
+
+void ThemeTest::mutedIconStrokeFollowsScheme()
+{
+    const bool restoreDark =
+        QApplication::palette().color(QPalette::Active, QPalette::Window)
+        == Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Active, QPalette::Window);
+
+    MainWindow window;
+    window.resize(800, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
+    auto *sidebarOpenButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+    auto *sidebarCloseButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY2(newTabButton != nullptr, "newTabButton");
+    QVERIFY2(sidebarOpenButton != nullptr, "sidebarOpenButton");
+    QVERIFY2(sidebarCloseButton != nullptr, "sidebarCloseButton");
+    QVERIFY2(menuButton != nullptr, "menuButton");
+
+    const struct {
+        Qt::ColorScheme scheme;
+        const char *strokeName;
+    } cases[] = {
+        {Qt::ColorScheme::Light, "#626973"},
+        {Qt::ColorScheme::Dark, "#a1a8b0"},
+    };
+
+    for (const auto &row : cases) {
+        Theme::apply(row.scheme);
+        QCoreApplication::processEvents();
+
+        const QPalette palette = Theme::paletteFor(row.scheme);
+        QCOMPARE(Theme::mutedIconStroke(palette).name(), QLatin1String(row.strokeName));
+
+        const QColor muted = Theme::mutedIconStroke(palette);
+        const QColor buttonText = palette.color(QPalette::Active, QPalette::ButtonText);
+        const QColor disabledText = palette.color(QPalette::Disabled, QPalette::ButtonText);
+
+        const struct {
+            QToolButton *button;
+            const char *objectName;
+            const char *path;
+        } mutedButtons[] = {
+            {newTabButton, "newTabButton", ":/icons/plus.svg"},
+            {sidebarOpenButton, "sidebarOpenButton", ":/icons/panel-left.svg"},
+            {sidebarCloseButton, "sidebarCloseButton", ":/icons/panel-left-close.svg"},
+        };
+        for (const auto &icon : mutedButtons) {
+            assertButtonIconStroke(icon.button, QLatin1String(icon.objectName),
+                                   QLatin1String(icon.path), muted, QIcon::Normal);
+            const QPixmap full = Icons::stroke(QLatin1String(icon.path), 16, buttonText);
+            const qreal dpr = full.devicePixelRatio();
+            const QPixmap got =
+                icon.button->icon().pixmap(QSize(16, 16), dpr, QIcon::Normal);
+            QVERIFY2(got.toImage() != full.toImage(),
+                     qPrintable(QStringLiteral("%1 %2 QIcon::Normal equals ButtonText %3")
+                                    .arg(QLatin1String(icon.objectName), QLatin1String(icon.path),
+                                         buttonText.name())));
+            assertButtonIconStroke(icon.button, QLatin1String(icon.objectName),
+                                   QLatin1String(icon.path), disabledText, QIcon::Disabled);
+        }
+
+        assertButtonIconStroke(menuButton, QStringLiteral("menuButton"),
+                               QStringLiteral(":/icons/menu.svg"), buttonText, QIcon::Normal);
+
+        const QColor frame = Theme::frameBg(palette);
+        const QColor light = palette.color(QPalette::Active, QPalette::Light);
+        const QColor midlight = palette.color(QPalette::Active, QPalette::Midlight);
+        QVERIFY2(wcagContrast(muted, frame) >= 3.0,
+                 qPrintable(QStringLiteral("mutedIconStroke %1 on frameBg %2 contrast %3")
+                                .arg(muted.name(), frame.name())
+                                .arg(wcagContrast(muted, frame))));
+        QVERIFY2(wcagContrast(muted, light) >= 3.0,
+                 qPrintable(QStringLiteral("mutedIconStroke %1 on Light %2 contrast %3")
+                                .arg(muted.name(), light.name())
+                                .arg(wcagContrast(muted, light))));
+        QVERIFY2(wcagContrast(muted, midlight) >= 3.0,
+                 qPrintable(QStringLiteral("mutedIconStroke %1 on Midlight %2 contrast %3")
+                                .arg(muted.name(), midlight.name())
+                                .arg(wcagContrast(muted, midlight))));
+    }
+
+    Theme::apply(restoreDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    QCoreApplication::processEvents();
 }
 
 void ThemeTest::largeDocumentFormatsFollowTheme()

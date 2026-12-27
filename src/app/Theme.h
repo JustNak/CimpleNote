@@ -13,6 +13,7 @@ public:
     static QColor sidebarRowBg(const QPalette &palette);
     static QColor surfaceBg(const QPalette &palette);
     static QColor surfaceBorder(const QPalette &palette);
+    static QColor mutedIconStroke(const QPalette &palette);
 };
 
 #endif

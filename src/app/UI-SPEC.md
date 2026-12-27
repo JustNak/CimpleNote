@@ -376,3 +376,28 @@ Status: small PR on top of `main` `2f292ae6ef2af7e6fe2a6040bf427b0c7376652f` (PR
   - Dragging `sidebarResizeHandle` fully left still stops at `sidebar->width() == 180`.
   - `tst_theme` < 16 ms per scheme switch.
 - **Gate before Rotanak is asked to merge:** independent fresh-context checker, 4/4 CI (linux, windows, macos, sanitizers), Lens review, and screenshots of the expanded sidebar without the preview row plus both tooltips shown on screen. The tooltip shots must include the tooltip window itself, which a plain `window.grab()` leaves out.
+
+### 10.12 Quieter `+` and sidebar-toggle icons (Rotanak, 2026-12-27 ICT, via Atlas `ask-abx4zs`)
+Status: small PR on top of `main` `c602020cb5a67a7b0526d607c8fed1120363c045`. This section changes only the `QIcon::Normal` SVG stroke colour of three buttons. Everything else stays as `c602020c` ships it.
+
+- **Buttons:** `newTabButton` (`Icons::plus()`), `sidebarOpenButton` (`Icons::panelLeft()`) and `sidebarCloseButton` (`Icons::panelLeftClose()`).
+- **Tone:** add `Theme::mutedIconStroke(const QPalette &palette)` in `src/app/Theme.{h,cpp}`. It blends two existing roles per channel, with no new hex: `channel = (ButtonText + 3 * PlaceholderText + 2) / 4` in integer math, using `palette.color(QPalette::Active, QPalette::ButtonText)` and `palette.color(QPalette::Active, QPalette::PlaceholderText)`.
+  - Light: `#626973`. Contrast is 4.03:1 on `frameBg` `#D8DCE2`, 4.86:1 on the hover fill `#EEF0F3` and 3.33:1 on the pressed fill `#C4C9D0`.
+  - Dark: `#A1A8B0`. Contrast is 7.20:1 on `frameBg` `#171B20`, 5.32:1 on the hover fill `#2C333B` and 4.87:1 on the pressed fill `#323940`.
+- The same stroke colour is used at rest, on hover, on press and on focus. The `QIcon::Disabled` pixmap stays Disabled `ButtonText`. `MainWindow::applyIcons()` already re-renders these icons on a scheme switch.
+- **Unchanged:** `menuButton`, the sidebar file icons, the `TabButton` `x`, icon size, stroke width, button geometry, hover, pressed and focus fills, tooltips, shortcuts and the §3 palette.
+- **Rejected alternatives:**
+  - *Plain `PlaceholderText`:* 2.83:1 on the light frame and 2.34:1 on the light pressed fill, below the 3:1 legibility floor for icons, and it would look identical to a disabled icon.
+  - *Lowering the icon's opacity:* `Icons::stroke` writes an RGB hex into the SVG, so alpha would be dropped, and an opacity effect adds paint cost.
+  - *A new palette hex:* the blend of two existing roles already gives the tone in both schemes.
+  - *Switching back to full `ButtonText` on hover:* Rotanak asked for a lighter SVG only, and the hover fill already signals hover.
+- **Risks:** `menuButton` stays full `ButtonText`, so in the expanded state it reads slightly stronger than `sidebarCloseButton` beside it. What would change my mind: if Rotanak finds that mismatch distracting, extend the same tone to `menuButton`; if he wants it lighter still, raise the `PlaceholderText` share only while contrast on the pressed fill stays at or above 3:1.
+- **Verification (`tst_theme`, run for both `Qt::ColorScheme::Light` and `Qt::ColorScheme::Dark`, rule #8199):**
+  - `Theme::mutedIconStroke(Theme::paletteFor(scheme)).name()` equals `#626973` in Light and `#a1a8b0` in Dark.
+  - For each of `newTabButton` with `:/icons/plus.svg`, `sidebarOpenButton` with `:/icons/panel-left.svg` and `sidebarCloseButton` with `:/icons/panel-left-close.svg`: `button->icon().pixmap(QSize(16, 16), QIcon::Normal).toImage()` equals `Icons::stroke(path, 16, Theme::mutedIconStroke(palette)).toImage()` at the same device pixel ratio, and differs from the same stroke rendered in `ButtonText`.
+  - For the same three buttons, `button->icon().pixmap(QSize(16, 16), QIcon::Disabled).toImage()` equals `Icons::stroke(path, 16, Disabled ButtonText).toImage()`.
+  - `menuButton`'s `QIcon::Normal` pixmap still equals `Icons::stroke(QStringLiteral(":/icons/menu.svg"), 16, ButtonText)`.
+  - The WCAG contrast ratio of `Theme::mutedIconStroke(palette)` against `Theme::frameBg(palette)`, `Light` and `Midlight` is at least 3.0 in both schemes.
+  - Switching one live window from Light to Dark updates all three buttons to the Dark stroke without recreating the window.
+  - `tst_theme` stays < 16 ms per scheme switch. All existing `tst_shell` checks pass unchanged.
+- **Gate before Rotanak is asked to merge:** independent fresh-context checker, 4/4 CI (linux, windows, macos, sanitizers), Lens review, and light and dark screenshots of both the collapsed and expanded sidebar.
