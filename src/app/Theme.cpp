@@ -136,6 +136,15 @@ QColor Theme::surfaceBorder(const QPalette &palette)
     return palette.color(QPalette::Midlight);
 }
 
+QColor Theme::mutedIconStroke(const QPalette &palette)
+{
+    const QColor ink = palette.color(QPalette::Active, QPalette::ButtonText);
+    const QColor mute = palette.color(QPalette::Active, QPalette::PlaceholderText);
+    return QColor((ink.red() + 3 * mute.red() + 2) / 4,
+                  (ink.green() + 3 * mute.green() + 2) / 4,
+                  (ink.blue() + 3 * mute.blue() + 2) / 4);
+}
+
 void Theme::apply(Qt::ColorScheme scheme)
 {
     QApplication *app = qApp;

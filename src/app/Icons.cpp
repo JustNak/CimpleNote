@@ -1,4 +1,5 @@
 #include "Icons.h"
+#include "Theme.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -98,7 +99,7 @@ QIcon Icons::plus()
     const QPalette palette = QApplication::palette();
     QIcon icon;
     icon.addPixmap(
-        stroke(QStringLiteral(":/icons/plus.svg"), 16, palette.color(QPalette::Active, QPalette::ButtonText)),
+        stroke(QStringLiteral(":/icons/plus.svg"), 16, Theme::mutedIconStroke(palette)),
         QIcon::Normal);
     icon.addPixmap(
         stroke(QStringLiteral(":/icons/plus.svg"), 16, palette.color(QPalette::Disabled, QPalette::ButtonText)),
@@ -111,8 +112,7 @@ QIcon Icons::panelLeft()
     const QPalette palette = QApplication::palette();
     QIcon icon;
     icon.addPixmap(
-        stroke(QStringLiteral(":/icons/panel-left.svg"), 16,
-               palette.color(QPalette::Active, QPalette::ButtonText)),
+        stroke(QStringLiteral(":/icons/panel-left.svg"), 16, Theme::mutedIconStroke(palette)),
         QIcon::Normal);
     icon.addPixmap(
         stroke(QStringLiteral(":/icons/panel-left.svg"), 16,
@@ -126,8 +126,7 @@ QIcon Icons::panelLeftClose()
     const QPalette palette = QApplication::palette();
     QIcon icon;
     icon.addPixmap(
-        stroke(QStringLiteral(":/icons/panel-left-close.svg"), 16,
-               palette.color(QPalette::Active, QPalette::ButtonText)),
+        stroke(QStringLiteral(":/icons/panel-left-close.svg"), 16, Theme::mutedIconStroke(palette)),
         QIcon::Normal);
     icon.addPixmap(
         stroke(QStringLiteral(":/icons/panel-left-close.svg"), 16,
