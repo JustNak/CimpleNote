@@ -23,6 +23,7 @@
 #include <QHBoxLayout>
 #include <QEvent>
 #include <QImage>
+#include <QPixmap>
 #include <QKeySequence>
 #include <QPaintDevice>
 #include <QLayout>
@@ -1192,6 +1193,31 @@ void assertNoTitleRowDivider(QWidget &window, Qt::ColorScheme scheme)
                             .arg(expandedHits)));
 }
 
+void assertNewTabButtonMatchesTitleRow(QWidget &window)
+{
+    auto *plus = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
+    auto *titleRow = window.findChild<QWidget *>(QStringLiteral("titleRow"));
+    QVERIFY2(plus != nullptr, "FAIL newTabButton missing");
+    QVERIFY2(titleRow != nullptr, "FAIL titleRow missing");
+    const QPixmap grab = window.grab();
+    QVERIFY2(!grab.isNull(), "FAIL grab() returned a null pixmap");
+    const QImage image = grab.toImage();
+    QVERIFY2(!image.isNull() && image.width() > 0 && image.height() > 0,
+             "FAIL grab image is empty");
+    const qreal dpr = image.devicePixelRatio();
+    const QPoint rowPt = titleRow->mapTo(&window, QPoint(8, 8));
+    const QPoint plusPt = plus->mapTo(&window, QPoint(2, 2));
+    const int rx = qBound(0, qRound(static_cast<qreal>(rowPt.x()) * dpr), image.width() - 1);
+    const int ry = qBound(0, qRound(static_cast<qreal>(rowPt.y()) * dpr), image.height() - 1);
+    const int px = qBound(0, qRound(static_cast<qreal>(plusPt.x()) * dpr), image.width() - 1);
+    const int py = qBound(0, qRound(static_cast<qreal>(plusPt.y()) * dpr), image.height() - 1);
+    const QColor plusColor = image.pixelColor(px, py);
+    const QColor rowColor = image.pixelColor(rx, ry);
+    QVERIFY2(plusColor == rowColor,
+             qPrintable(QStringLiteral("newTabButton background %1 != titleRow %2")
+                            .arg(plusColor.name(), rowColor.name())));
+}
+
 void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 {
     const bool dark = scheme == Qt::ColorScheme::Dark;
@@ -2088,6 +2114,11 @@ void ShellTest::tabHoverFollowsPointerAndFourTabDrag()
         QVERIFY2(hoverError.isEmpty(), qPrintable(hoverError));
         const QString hitError = tabButtonHitMismatch(window, tabBar, "hover-after-title-grow");
         QVERIFY2(hitError.isEmpty(), qPrintable(hitError));
+        // mouseMove left the pointer on Bravo at global (138,17), which is
+        // newTabButton of the next 1-tab window. Park it off the chrome so
+        // later slots do not inherit QSS :hover on plus.
+        QTest::mouseMove(&window, QPoint(400, 300));
+        QCoreApplication::processEvents();
     }
 }
 
@@ -2244,18 +2275,21 @@ void ShellTest::grabLightAndDark()
     Theme::apply(Qt::ColorScheme::Light);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_light.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     assertRenderedScheme(window, Qt::ColorScheme::Light);
     expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     QTest::mouseMove(active, QPoint(24, 40));
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_sidebar_light.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     assertRenderedScheme(window, Qt::ColorScheme::Light);
     auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
     QVERIFY(previewAction != nullptr);
     previewAction->setChecked(true);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_preview_light.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     previewAction->setChecked(false);
     QCoreApplication::processEvents();
     collapseSidebar(window);
@@ -2264,16 +2298,19 @@ void ShellTest::grabLightAndDark()
     Theme::apply(Qt::ColorScheme::Dark);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_dark.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     assertRenderedScheme(window, Qt::ColorScheme::Dark);
     expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     QTest::mouseMove(active, QPoint(24, 40));
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_sidebar_dark.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     assertRenderedScheme(window, Qt::ColorScheme::Dark);
     previewAction->setChecked(true);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_preview_dark.png"));
+    assertNewTabButtonMatchesTitleRow(window);
     previewAction->setChecked(false);
     QCoreApplication::processEvents();
 

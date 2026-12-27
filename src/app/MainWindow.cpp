@@ -536,9 +536,11 @@ protected:
     {
         QTabBar::childEvent(event);
         if (event->removed()) {
-            auto *widget = qobject_cast<QWidget *>(event->child());
-            m_hiddenByDrag.remove(widget);
-            if (m_movingOverlay == widget) {
+            // ~QObject can emit ChildRemoved after the QWidget part is gone,
+            // so qobject_cast<QWidget *> is null. Match the raw pointer.
+            QObject *child = event->child();
+            m_hiddenByDrag.remove(child);
+            if (static_cast<QObject *>(m_movingOverlay.data()) == child) {
                 m_movingOverlay.clear();
             }
             return;
@@ -842,7 +844,7 @@ private:
     QPoint m_lastPos;
     bool m_dragging = false;
     QPointer<QWidget> m_movingOverlay;
-    QSet<QWidget *> m_hiddenByDrag;
+    QSet<QObject *> m_hiddenByDrag;
 };
 
 class SidebarTabDelegate : public QStyledItemDelegate
