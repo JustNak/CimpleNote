@@ -44,6 +44,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QRegion>
+#include <QSet>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -534,7 +535,17 @@ protected:
     void childEvent(QChildEvent *event) override
     {
         QTabBar::childEvent(event);
-        if (!event->added()) {
+        if (event->removed()) {
+            auto *widget = qobject_cast<QWidget *>(event->child());
+            m_hiddenByDrag.remove(widget);
+            if (m_movingOverlay == widget) {
+                m_movingOverlay.clear();
+            }
+            return;
+        }
+        // ChildAdded runs from QWidget's constructor, so qobject_cast still
+        // sees a plain QWidget. Identify the overlay only after polish.
+        if (!event->polished()) {
             return;
         }
         auto *widget = qobject_cast<QWidget *>(event->child());
@@ -681,15 +692,20 @@ private:
         if (qobject_cast<const QAbstractButton *>(widget) != nullptr) {
             return false;
         }
+        if (widget->objectName() == QLatin1String("tabButton")) {
+            return false;
+        }
         const char *name = widget->metaObject()->className();
         return qstrcmp(name, "QMovableTabWidget") == 0 || qstrcmp(name, "QWidget") == 0;
     }
 
     void hideMovingTabOverlay()
     {
+        if (m_movingOverlay != nullptr && !isMovingTabOverlay(m_movingOverlay)) {
+            m_movingOverlay.clear();
+        }
         QWidget *overlay = m_movingOverlay;
-        if (overlay == nullptr || overlay->parentWidget() != this) {
-            overlay = nullptr;
+        if (overlay == nullptr) {
             const QObjectList kids = children();
             for (QObject *object : kids) {
                 auto *widget = qobject_cast<QWidget *>(object);
@@ -700,7 +716,8 @@ private:
                 }
             }
         }
-        if (overlay == nullptr || overlay->isWindow() || !overlay->isVisible()) {
+        if (overlay == nullptr || overlay->isWindow() || !isMovingTabOverlay(overlay)
+            || !overlay->isVisible()) {
             return;
         }
         overlay->hide();
@@ -773,11 +790,12 @@ private:
                 if (button->geometry().intersects(dragVisual)) {
                     if (button->isVisible()) {
                         button->hide();
+                        m_hiddenByDrag.insert(button);
                     }
                     continue;
                 }
             }
-            if (!button->isVisible()) {
+            if (m_hiddenByDrag.remove(button)) {
                 button->show();
             }
         }
@@ -824,6 +842,7 @@ private:
     QPoint m_lastPos;
     bool m_dragging = false;
     QPointer<QWidget> m_movingOverlay;
+    QSet<QWidget *> m_hiddenByDrag;
 };
 
 class SidebarTabDelegate : public QStyledItemDelegate
