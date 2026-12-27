@@ -539,6 +539,7 @@ def main():
         expected_union = [
             "src/app/Icons.cpp",
             "src/app/MainWindow.cpp",
+            "src/app/MarkdownHighlighter.cpp",
             "src/app/TabButton.cpp",
             "src/app/Theme.cpp",
             "src/app/main.cpp",

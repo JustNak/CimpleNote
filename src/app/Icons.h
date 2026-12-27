@@ -11,6 +11,8 @@ class Icons
 public:
     static QIcon menu();
     static QIcon plus();
+    static QIcon panelLeft();
+    static QIcon panelLeftClose();
     static QPixmap stroke(const QString &resourcePath, int logicalSize, const QColor &color);
     static void refresh();
 

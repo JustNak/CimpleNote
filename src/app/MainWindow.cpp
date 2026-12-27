@@ -1,9 +1,11 @@
 #include "MainWindow.h"
 
 #include "Icons.h"
+#include "MarkdownHighlighter.h"
 #include "TabButton.h"
 #include "Theme.h"
 #include "../core/Document.h"
+#include "../markdown/MarkdownEngine.h"
 #include "../storage/FileLoader.h"
 #include "../storage/SafeWrite.h"
 
@@ -14,6 +16,7 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QCursor>
+#include <QDesktopServices>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QFileDialog>
@@ -41,12 +44,22 @@
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSplitter>
+#include <QSplitterHandle>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTextBrowser>
 #include <QTextDocument>
+#include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <QPalette>
 #include <QWindow>
+#include <QtGlobal>
+
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -237,6 +250,45 @@ private:
     PanelClip *m_clip = nullptr;
 };
 
+class EditorSplitterHandle : public QSplitterHandle
+{
+public:
+    EditorSplitterHandle(Qt::Orientation orientation, QSplitter *parent)
+        : QSplitterHandle(orientation, parent)
+    {
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::surfaceBorder(palette()));
+    }
+};
+
+class EditorSplitter : public QSplitter
+{
+public:
+    explicit EditorSplitter(QWidget *parent)
+        : QSplitter(Qt::Horizontal, parent)
+    {
+        setObjectName(QStringLiteral("editorSplitter"));
+        setHandleWidth(1);
+        setChildrenCollapsible(false);
+        setOpaqueResize(true);
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_StyledBackground, false);
+    }
+
+protected:
+    QSplitterHandle *createHandle() override
+    {
+        return new EditorSplitterHandle(orientation(), this);
+    }
+};
+
 class SidebarPane : public QWidget
 {
 public:
@@ -382,7 +434,8 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!m_hover || !isEnabled()) {
+        const bool checked = m_action != nullptr && m_action->isChecked();
+        if ((!m_hover && !checked) || !isEnabled()) {
             return;
         }
         QPainter painter(this);
@@ -690,6 +743,17 @@ void MainWindow::setupShell()
     row->setSpacing(0);
     applyTitleRowInsets();
 
+    m_sidebarOpenButton = new QToolButton(titleRow);
+    m_sidebarOpenButton->setObjectName(QStringLiteral("sidebarOpenButton"));
+    m_sidebarOpenButton->setToolTip(QStringLiteral("Show sidebar"));
+    m_sidebarOpenButton->setAutoRaise(true);
+    m_sidebarOpenButton->setFocusPolicy(Qt::TabFocus);
+    m_sidebarOpenButton->setFixedSize(24, 24);
+    m_sidebarOpenButton->setIconSize(QSize(16, 16));
+    m_sidebarOpenButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_sidebarOpenButton->setArrowType(Qt::NoArrow);
+    row->addWidget(m_sidebarOpenButton, 0, Qt::AlignVCenter);
+
     m_menuButton = new QToolButton(titleRow);
     m_menuButton->setObjectName(QStringLiteral("menuButton"));
     m_menuButton->setToolTip(QStringLiteral("Menu"));
@@ -697,10 +761,30 @@ void MainWindow::setupShell()
     m_menuButton->setFocusPolicy(Qt::TabFocus);
     m_menuButton->setFixedSize(24, 24);
     m_menuButton->setIconSize(QSize(16, 16));
-    m_menuButton->setPopupMode(QToolButton::DelayedPopup);
+    m_menuButton->setPopupMode(QToolButton::InstantPopup);
     m_menuButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
     m_menuButton->setArrowType(Qt::NoArrow);
+    m_menuButton->setVisible(false);
     row->addWidget(m_menuButton, 0, Qt::AlignVCenter);
+
+    m_sidebarHeaderGap = new QWidget(titleRow);
+    m_sidebarHeaderGap->setObjectName(QStringLiteral("sidebarHeaderGap"));
+    m_sidebarHeaderGap->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_sidebarHeaderGap->setFixedWidth(180);
+    m_sidebarHeaderGap->setVisible(false);
+    row->addWidget(m_sidebarHeaderGap);
+
+    m_sidebarCloseButton = new QToolButton(titleRow);
+    m_sidebarCloseButton->setObjectName(QStringLiteral("sidebarCloseButton"));
+    m_sidebarCloseButton->setToolTip(QStringLiteral("Hide sidebar"));
+    m_sidebarCloseButton->setAutoRaise(true);
+    m_sidebarCloseButton->setFocusPolicy(Qt::TabFocus);
+    m_sidebarCloseButton->setFixedSize(24, 24);
+    m_sidebarCloseButton->setIconSize(QSize(16, 16));
+    m_sidebarCloseButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_sidebarCloseButton->setArrowType(Qt::NoArrow);
+    m_sidebarCloseButton->setVisible(false);
+    row->addWidget(m_sidebarCloseButton, 0, Qt::AlignVCenter);
     row->addSpacing(8);
 
     m_tabBar = new NoteTabBar(titleRow);
@@ -758,6 +842,7 @@ void MainWindow::setupShell()
     m_sidebarList->setAutoFillBackground(false);
     m_sidebarList->viewport()->setAutoFillBackground(false);
     sidebarLayout->addWidget(m_sidebarList, 1);
+    sidebarLayout->addSpacing(8);
     connect(m_sidebarList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item == nullptr || m_tabBar == nullptr) {
             return;
@@ -776,10 +861,33 @@ void MainWindow::setupShell()
     auto *surfaceLayout = new QVBoxLayout(m_editorSurface);
     surfaceLayout->setContentsMargins(1, 1, 1, 1);
     surfaceLayout->setSpacing(0);
-    m_editorStack = new QStackedWidget(m_editorSurface);
+    m_splitter = new EditorSplitter(m_editorSurface);
+    m_editorStack = new QStackedWidget(m_splitter);
     m_editorStack->setObjectName(QStringLiteral("editorStack"));
     m_editorStack->setAutoFillBackground(false);
-    surfaceLayout->addWidget(m_editorStack);
+    m_preview = new QTextBrowser(m_splitter);
+    m_preview->setObjectName(QStringLiteral("markdownPreview"));
+    m_preview->setFrameShape(QFrame::NoFrame);
+    m_preview->setOpenLinks(false);
+    m_preview->setOpenExternalLinks(false);
+    m_preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_preview->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_preview->document()->setDocumentMargin(14);
+    m_preview->setVisible(false);
+    m_splitter->addWidget(m_editorStack);
+    m_splitter->addWidget(m_preview);
+    m_splitter->setStretchFactor(0, 1);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setCollapsible(0, false);
+    m_splitter->setCollapsible(1, false);
+    m_splitter->setSizes({1, 0});
+    surfaceLayout->addWidget(m_splitter);
+    m_previewTimer = new QTimer(this);
+    m_previewTimer->setObjectName(QStringLiteral("previewDebounceTimer"));
+    m_previewTimer->setSingleShot(true);
+    m_previewTimer->setInterval(120);
+    connect(m_previewTimer, &QTimer::timeout, this, [this]() { renderPreview(); });
+    connect(m_preview, &QTextBrowser::anchorClicked, this, &MainWindow::openPreviewAnchor);
     contentRow->addWidget(m_sidebar);
     contentRow->addWidget(m_editorSurface, 1);
     root->addWidget(titleRow);
@@ -832,7 +940,8 @@ void MainWindow::setupActions()
     m_menu = new QMenu(this);
     m_menu->setObjectName(QStringLiteral("appMenu"));
     m_menuButton->setMenu(m_menu);
-    connect(m_menuButton, &QToolButton::clicked, this, [this]() { toggleSidebar(); });
+    connect(m_sidebarOpenButton, &QToolButton::clicked, this, [this]() { setSidebarVisible(true); });
+    connect(m_sidebarCloseButton, &QToolButton::clicked, this, [this]() { setSidebarVisible(false); });
 
     m_newTabAction = m_menu->addAction(QStringLiteral("New tab"));
     m_newTabAction->setObjectName(QStringLiteral("newTabAction"));
@@ -881,6 +990,14 @@ void MainWindow::setupActions()
     addAction(m_quitAction);
     connect(m_quitAction, &QAction::triggered, this, [this]() { close(); });
 
+    m_previewAction = new QAction(QStringLiteral("Preview"), this);
+    m_previewAction->setObjectName(QStringLiteral("previewAction"));
+    m_previewAction->setCheckable(true);
+    m_previewAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    m_previewAction->setShortcutContext(Qt::WindowShortcut);
+    addAction(m_previewAction);
+    connect(m_previewAction, &QAction::toggled, this, [this](bool on) { setPreviewVisible(on); });
+
     auto *next = new QAction(this);
     next->setObjectName(QStringLiteral("nextTabAction"));
     next->setShortcut(QKeySequence::NextChild);
@@ -901,38 +1018,134 @@ void MainWindow::setupActions()
 
 void MainWindow::setupSidebarActions()
 {
-    if (m_sidebar == nullptr) {
+    if (m_sidebar == nullptr || m_previewAction == nullptr) {
         return;
     }
     auto *layout = qobject_cast<QVBoxLayout *>(m_sidebar->layout());
     if (layout == nullptr) {
         return;
     }
-    auto *divider = new QWidget(m_sidebar);
-    divider->setObjectName(QStringLiteral("sidebarDivider"));
-    divider->setFixedHeight(1);
-    divider->setAutoFillBackground(true);
-    layout->addWidget(divider);
-
-    auto addRow = [this, layout](QAction *action, const QString &name) {
-        auto *row = new FileActionRow(action, m_sidebar);
-        row->setObjectName(name);
-        layout->addWidget(row);
-    };
-    addRow(m_newTabAction, QStringLiteral("sidebarNewTab"));
-    addRow(m_openAction, QStringLiteral("sidebarOpen"));
-    addRow(m_saveAction, QStringLiteral("sidebarSave"));
-    addRow(m_saveAsAction, QStringLiteral("sidebarSaveAs"));
-    addRow(m_closeTabAction, QStringLiteral("sidebarCloseTab"));
-    addRow(m_quitAction, QStringLiteral("sidebarQuit"));
+    auto *row = new FileActionRow(m_previewAction, m_sidebar);
+    row->setObjectName(QStringLiteral("sidebarPreviewRow"));
+    layout->addWidget(row);
 }
 
-void MainWindow::toggleSidebar()
+void MainWindow::setSidebarVisible(bool visible)
 {
     if (m_sidebar == nullptr) {
         return;
     }
-    m_sidebar->setVisible(!m_sidebar->isVisible());
+    m_sidebar->setVisible(visible);
+    syncTitleChrome();
+}
+
+void MainWindow::syncTitleChrome()
+{
+    const bool expanded = m_sidebar != nullptr && m_sidebar->isVisible();
+    if (m_sidebarOpenButton != nullptr) {
+        m_sidebarOpenButton->setVisible(!expanded);
+    }
+    if (m_menuButton != nullptr) {
+        m_menuButton->setVisible(expanded);
+    }
+    if (m_sidebarCloseButton != nullptr) {
+        m_sidebarCloseButton->setVisible(expanded);
+    }
+    if (m_sidebarHeaderGap != nullptr) {
+        m_sidebarHeaderGap->setVisible(expanded);
+    }
+    applyTitleRowInsets();
+}
+
+void MainWindow::setPreviewVisible(bool visible)
+{
+    if (m_preview == nullptr || m_splitter == nullptr) {
+        return;
+    }
+    if (m_previewTimer != nullptr && !visible) {
+        m_previewTimer->stop();
+    }
+    m_preview->setVisible(visible);
+    if (visible) {
+        m_editorStack->setMinimumWidth(200);
+        m_preview->setMinimumWidth(200);
+        const int total = qMax(400, m_splitter->width());
+        const int left = total / 2;
+        m_splitter->setSizes({left, total - left});
+        renderPreview();
+    } else {
+        m_editorStack->setMinimumWidth(0);
+        m_preview->setMinimumWidth(0);
+        const int total = qMax(0, m_splitter->width());
+        m_splitter->setSizes({total, 0});
+    }
+}
+
+void MainWindow::renderPreview()
+{
+    if (m_preview == nullptr || m_preview->isHidden()) {
+        return;
+    }
+    if (currentTabIsFast()) {
+        m_previewBody.clear();
+        applyPreviewDocument();
+        return;
+    }
+    QPlainTextEdit *editor = currentEditor();
+    const QString text = editor != nullptr ? editor->toPlainText() : QString();
+    const QByteArray utf8 = text.toUtf8();
+    const std::string html = cimplenote::MarkdownEngine::renderHtml(
+        std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    m_previewBody = QString::fromUtf8(html.data(), static_cast<int>(html.size()));
+    applyPreviewDocument();
+}
+
+void MainWindow::applyPreviewDocument()
+{
+    if (m_preview == nullptr) {
+        return;
+    }
+    m_preview->setHtml(previewWrapperHtml(m_previewBody));
+}
+
+QString MainWindow::previewWrapperHtml(const QString &body) const
+{
+    const QPalette pal = palette();
+    const QString bg = Theme::surfaceBg(pal).name();
+    const QString fg = pal.color(QPalette::Active, QPalette::Text).name();
+    const QString code = pal.color(QPalette::Active, QPalette::AlternateBase).name();
+    const QString line = pal.color(QPalette::Active, QPalette::Midlight).name();
+    const QString link = pal.color(QPalette::Active, QPalette::Link).name();
+    QString html;
+    html += QStringLiteral("<html><head><style>");
+    html += QStringLiteral("body{background-color:");
+    html += bg;
+    html += QStringLiteral(";color:");
+    html += fg;
+    html += QStringLiteral(";margin:0;padding:28px 32px;font-family:sans-serif;}");
+    html += QStringLiteral("code,pre{background-color:");
+    html += code;
+    html += QStringLiteral(";border:1px solid ");
+    html += line;
+    html += QStringLiteral(";}");
+    html += QStringLiteral("blockquote{border-left:3px solid ");
+    html += line;
+    html += QStringLiteral(";margin:0;padding-left:12px;}");
+    html += QStringLiteral("table,th,td{border:1px solid ");
+    html += line;
+    html += QStringLiteral(";border-collapse:collapse;}");
+    html += QStringLiteral("a{color:");
+    html += link;
+    html += QStringLiteral(";}");
+    html += QStringLiteral(".preview-unavailable{text-align:center;margin-top:40%;}");
+    html += QStringLiteral("</style></head><body>");
+    if (currentTabIsFast()) {
+        html += QStringLiteral("<p class=\"preview-unavailable\">Preview unavailable for large files</p>");
+    } else {
+        html += body;
+    }
+    html += QStringLiteral("</body></html>");
+    return html;
 }
 
 void MainWindow::syncSidebar()
@@ -962,9 +1175,17 @@ void MainWindow::syncSidebar()
 void MainWindow::applyIcons()
 {
     Icons::refresh();
+    if (m_sidebarOpenButton != nullptr) {
+        m_sidebarOpenButton->setIcon(Icons::panelLeft());
+        m_sidebarOpenButton->setIconSize(QSize(16, 16));
+    }
     if (m_menuButton != nullptr) {
         m_menuButton->setIcon(Icons::menu());
         m_menuButton->setIconSize(QSize(16, 16));
+    }
+    if (m_sidebarCloseButton != nullptr) {
+        m_sidebarCloseButton->setIcon(Icons::panelLeftClose());
+        m_sidebarCloseButton->setIconSize(QSize(16, 16));
     }
     if (m_newTabButton != nullptr) {
         m_newTabButton->setIcon(Icons::plus());
@@ -990,10 +1211,15 @@ void MainWindow::applyTitleRowInsets()
     const int left = isFullScreen() ? 8 : 78;
     row->setContentsMargins(left, 0, 0, 0);
 #elif defined(Q_OS_WIN)
-    row->setContentsMargins(8, 0, 146, 0);
+    const int left = 8;
+    row->setContentsMargins(left, 0, 146, 0);
 #else
-    row->setContentsMargins(8, 0, 8, 0);
+    const int left = 8;
+    row->setContentsMargins(left, 0, 8, 0);
 #endif
+    if (m_sidebarHeaderGap != nullptr) {
+        m_sidebarHeaderGap->setFixedWidth(qMax(0, 204 - left - 24));
+    }
 }
 
 void MainWindow::updateResizeFrame()
@@ -1071,6 +1297,8 @@ void MainWindow::newTab()
     TabSession session;
     session.editor = createEditor();
     session.document = new Document(this);
+    session.highlighter = new MarkdownHighlighter(session.editor->document());
+    session.highlighter->applyPalette(palette());
     const int index = m_tabBar->addTab(untitledTitle());
     m_editorStack->insertWidget(index, session.editor->parentWidget());
     m_tabs.insert(index, session);
@@ -1264,8 +1492,12 @@ void MainWindow::applyEditorPolicy(int index)
     }
     QPlainTextEdit *editor = m_tabs[index].editor;
     Document *document = m_tabs[index].document;
+    MarkdownHighlighter *highlighter = m_tabs[index].highlighter;
     QTextDocument *doc = editor->document();
     doc->setMaximumBlockCount(0);
+    if (highlighter != nullptr) {
+        highlighter->setEnabled(document->highlightingEnabled());
+    }
     if (document->sizeMode() == Document::SizeMode::Fast) {
         editor->setUndoRedoEnabled(false);
         doc->setUndoRedoEnabled(false);
@@ -1277,6 +1509,12 @@ void MainWindow::applyEditorPolicy(int index)
         doc->setUndoRedoEnabled(true);
         editor->setProperty("sizeModeNotice", QString());
         editor->setStatusTip(QString());
+    }
+    if (index == currentIndex() && m_preview != nullptr && !m_preview->isHidden()) {
+        if (m_previewTimer != nullptr) {
+            m_previewTimer->stop();
+        }
+        renderPreview();
     }
 }
 
@@ -1398,6 +1636,12 @@ void MainWindow::onCurrentTabChanged(int index)
             tab.button->update();
         }
     }
+    if (m_previewTimer != nullptr) {
+        m_previewTimer->stop();
+    }
+    if (m_preview != nullptr && !m_preview->isHidden()) {
+        renderPreview();
+    }
 }
 
 void MainWindow::onEditorTextChanged()
@@ -1409,6 +1653,9 @@ void MainWindow::onEditorTextChanged()
     updateTabTitle(index);
     if (index == currentIndex()) {
         updateWindowTitle();
+        if (m_preview != nullptr && !m_preview->isHidden() && m_previewTimer != nullptr) {
+            m_previewTimer->start();
+        }
     }
 }
 
@@ -1528,6 +1775,26 @@ bool MainWindow::tabIsEmptyUntitled(int index) const
         && !session.editor->document()->isModified();
 }
 
+bool MainWindow::currentTabIsFast() const
+{
+    Document *document = currentDocument();
+    return document != nullptr && document->sizeMode() == Document::SizeMode::Fast;
+}
+
+bool MainWindow::previewAllowsUrl(const QUrl &url) const
+{
+    const QString scheme = url.scheme();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
+void MainWindow::openPreviewAnchor(const QUrl &url)
+{
+    if (!previewAllowsUrl(url)) {
+        return;
+    }
+    QDesktopServices::openUrl(url);
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     for (int index = 0; index < m_tabs.size(); ++index) {
@@ -1552,6 +1819,15 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
         applyIcons();
         syncSidebar();
+        const QPalette pal = palette();
+        for (const TabSession &tab : m_tabs) {
+            if (tab.highlighter != nullptr) {
+                tab.highlighter->applyPalette(pal);
+            }
+        }
+        if (m_preview != nullptr && !m_preview->isHidden()) {
+            applyPreviewDocument();
+        }
     }
 }
 

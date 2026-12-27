@@ -1,6 +1,8 @@
 #include "MainWindow.h"
+#include "MarkdownHighlighter.h"
 #include "TabButton.h"
 #include "Theme.h"
+#include "../src/core/Document.h"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -12,6 +14,7 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
@@ -27,13 +30,18 @@
 #include <QRegion>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
+#include <QTextBlock>
+#include <QTextLayout>
 #include <QTimer>
 #include <QStatusBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QWidget>
 
 #ifdef Q_OS_UNIX
@@ -111,6 +119,24 @@ QString sidebarShortcutText(QWidget &window, const QString &rowName)
     }
     auto *hint = row->findChild<QLabel *>(QStringLiteral("sidebarShortcut"));
     return hint != nullptr ? hint->text() : QString();
+}
+
+void expandSidebar(QWidget &window)
+{
+    auto *open = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+    QVERIFY2(open != nullptr, "FAIL sidebarOpenButton missing");
+    QVERIFY(open->isVisible());
+    QTest::mouseClick(open, Qt::LeftButton);
+    QCoreApplication::processEvents();
+}
+
+void collapseSidebar(QWidget &window)
+{
+    auto *close = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+    QVERIFY2(close != nullptr, "FAIL sidebarCloseButton missing");
+    QVERIFY(close->isVisible());
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCoreApplication::processEvents();
 }
 
 QByteArray sha256(const QByteArray &bytes)
@@ -227,11 +253,17 @@ void assertFloatingGeometry(QWidget &window)
     auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
     auto *surface = window.findChild<QWidget *>(QStringLiteral("editorSurface"));
     auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *openButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+    auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
     QVERIFY(shell != nullptr);
     QVERIFY(titleRow != nullptr);
     QVERIFY(sidebar != nullptr);
     QVERIFY(surface != nullptr);
     QVERIFY(menuButton != nullptr);
+    QVERIFY(openButton != nullptr);
+    QVERIFY(closeButton != nullptr);
+    QVERIFY(tabBar != nullptr);
 
     const int top = titleRow->height() + 4;
     const int panelH = shell->height() - top - 8;
@@ -244,6 +276,11 @@ void assertFloatingGeometry(QWidget &window)
         QCOMPARE(sidebar->height(), panelH);
         QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 236);
         QCOMPARE(surface->width(), clientW - 244);
+        QVERIFY(!openButton->isVisible());
+        QVERIFY(menuButton->isVisible());
+        QVERIFY(closeButton->isVisible());
+        QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x() + closeButton->width(), 228);
+        QCOMPARE(tabBar->mapTo(shell, QPoint(0, 0)).x(), 236);
 #ifndef Q_OS_MACOS
         QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), 8);
         QCOMPARE(menuButton->mapTo(shell, QPoint(0, 0)).x(), sidebar->mapTo(shell, QPoint(0, 0)).x());
@@ -251,6 +288,12 @@ void assertFloatingGeometry(QWidget &window)
     } else {
         QCOMPARE(surface->mapTo(shell, QPoint(0, 0)).x(), 8);
         QCOMPARE(surface->width(), clientW - 16);
+        QVERIFY(openButton->isVisible());
+        QVERIFY(!menuButton->isVisible());
+        QVERIFY(!closeButton->isVisible());
+#ifndef Q_OS_MACOS
+        QCOMPARE(openButton->mapTo(shell, QPoint(0, 0)).x(), 8);
+#endif
     }
 }
 
@@ -436,7 +479,7 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
-    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
+    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
     QVERIFY(hoverRow != nullptr);
     QTest::mouseMove(hoverRow, hoverRow->rect().center());
     QCoreApplication::processEvents();
@@ -511,6 +554,7 @@ private slots:
     void saveWriteFailure();
     void mouseClickSwitchesTab();
     void hidpiTabGlyphNotCropped();
+    void u5bSidebarAndPreview();
 };
 
 void ShellTest::initTestCase()
@@ -537,10 +581,22 @@ void ShellTest::chromeAndMenu()
     auto *row = qobject_cast<QHBoxLayout *>(titleRow->layout());
     QVERIFY(row != nullptr);
     QVERIFY(row->count() >= 1);
-    auto *menuButton = qobject_cast<QToolButton *>(row->itemAt(0)->widget());
+    auto *openButton = qobject_cast<QToolButton *>(row->itemAt(0)->widget());
+    QVERIFY(openButton != nullptr);
+    QCOMPARE(openButton->objectName(), QStringLiteral("sidebarOpenButton"));
+    QCOMPARE(openButton, window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton")));
+    QCOMPARE(openButton->toolTip(), QStringLiteral("Show sidebar"));
+    QCOMPARE(openButton->size(), QSize(24, 24));
+    QCOMPARE(openButton->iconSize(), QSize(16, 16));
+
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
     QVERIFY(menuButton != nullptr);
-    QCOMPARE(menuButton->objectName(), QStringLiteral("menuButton"));
-    QCOMPARE(menuButton, window.findChild<QToolButton *>(QStringLiteral("menuButton")));
+    QVERIFY(closeButton != nullptr);
+    QCOMPARE(menuButton->popupMode(), QToolButton::InstantPopup);
+    QVERIFY(openButton->isVisible());
+    QVERIFY(!menuButton->isVisible());
+    QVERIFY(!closeButton->isVisible());
 
     auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
     QVERIFY(newTabButton != nullptr);
@@ -548,7 +604,8 @@ void ShellTest::chromeAndMenu()
 
     const QList<QToolButton *> tools = titleRow->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly);
     for (QToolButton *button : tools) {
-        QVERIFY(button == menuButton || button == newTabButton);
+        QVERIFY(button == openButton || button == menuButton || button == closeButton
+                || button == newTabButton);
         QVERIFY(button->text() != QStringLiteral("Open"));
         QVERIFY(button->text() != QStringLiteral("Save"));
         QVERIFY(button->objectName() != QStringLiteral("openButton"));
@@ -561,13 +618,20 @@ void ShellTest::chromeAndMenu()
     QVERIFY(sidebarList != nullptr);
     QCOMPARE(sidebar->width(), 220);
     QVERIFY(!sidebar->isVisible());
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     QCOMPARE(sidebar->width(), 220);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    QVERIFY(!openButton->isVisible());
+    QVERIFY(menuButton->isVisible());
+    QVERIFY(closeButton->isVisible());
+    QCOMPARE(menuButton->toolTip(), QStringLiteral("Menu"));
+    QCOMPARE(closeButton->toolTip(), QStringLiteral("Hide sidebar"));
+    QCOMPARE(closeButton->mapTo(shell, QPoint(0, 0)).x() + closeButton->width(), 228);
+    collapseSidebar(window);
     QVERIFY(!sidebar->isVisible());
+    QVERIFY(openButton->isVisible());
+    QVERIFY(!menuButton->isVisible());
+    QVERIFY(!closeButton->isVisible());
 
     auto *menu = menuButton->menu();
     QVERIFY(menu != nullptr);
@@ -625,12 +689,20 @@ void ShellTest::chromeAndMenu()
     QVERIFY(editor->document()->isModified());
     QVERIFY(saveAction->isEnabled());
 
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
-    auto *sidebarNewTab = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
-    QVERIFY(sidebarNewTab != nullptr);
-    QTest::mouseClick(sidebarNewTab, Qt::LeftButton);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarNewTab")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarOpen")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarSave")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarSaveAs")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarCloseTab")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarQuit")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarDivider")) == nullptr);
+    QCOMPARE(menuButton->popupMode(), QToolButton::InstantPopup);
+    auto *appMenu = menuButton->menu();
+    QVERIFY(appMenu != nullptr);
+    QVERIFY(!appMenu->actions().isEmpty());
+    newTabAction->trigger();
     QCoreApplication::processEvents();
     auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
     QVERIFY(tabBar != nullptr);
@@ -682,17 +754,18 @@ void ShellTest::sizesAndElide()
     auto *surface = content->findChild<QWidget *>(QStringLiteral("editorSurface"));
     QVERIFY(surface != nullptr);
     QCOMPARE(surface->objectName(), QStringLiteral("editorSurface"));
+    auto *splitter = surface->findChild<QSplitter *>(QStringLiteral("editorSplitter"));
+    QVERIFY(splitter != nullptr);
+    QCOMPARE(splitter->parentWidget(), surface);
     auto *stack = surface->findChild<QStackedWidget *>(QStringLiteral("editorStack"));
     QVERIFY(stack != nullptr);
     QCOMPARE(stack->objectName(), QStringLiteral("editorStack"));
-    QCOMPARE(stack->parentWidget(), surface);
+    QCOMPARE(stack->parentWidget(), splitter);
     assertFloatingGeometry(window);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     assertFloatingGeometry(window);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    collapseSidebar(window);
     QVERIFY(!sidebar->isVisible());
     assertFloatingGeometry(window);
 
@@ -738,13 +811,19 @@ void ShellTest::tooltipsAndSaveEnabled()
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
 
+    auto *openButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
     auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
     auto *newTabButton = window.findChild<QToolButton *>(QStringLiteral("newTabButton"));
     auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(openButton != nullptr);
     QVERIFY(menuButton != nullptr);
+    QVERIFY(closeButton != nullptr);
     QVERIFY(newTabButton != nullptr);
     QVERIFY(tabBar != nullptr);
+    QCOMPARE(openButton->toolTip(), QStringLiteral("Show sidebar"));
     QCOMPARE(menuButton->toolTip(), QStringLiteral("Menu"));
+    QCOMPARE(closeButton->toolTip(), QStringLiteral("Hide sidebar"));
     QCOMPARE(newTabButton->toolTip(), QStringLiteral("New note"));
     auto *button = tabButtonAt(tabBar, 0);
     QVERIFY(button != nullptr);
@@ -993,28 +1072,37 @@ void ShellTest::grabLightAndDark()
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_light.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Light);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     QTest::mouseMove(active, QPoint(24, 40));
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_sidebar_light.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Light);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
+    auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
+    QVERIFY(previewAction != nullptr);
+    previewAction->setChecked(true);
     QCoreApplication::processEvents();
+    saveGrab(window, QStringLiteral("tst_shell_preview_light.png"));
+    previewAction->setChecked(false);
+    QCoreApplication::processEvents();
+    collapseSidebar(window);
     QVERIFY(!sidebar->isVisible());
 
     Theme::apply(Qt::ColorScheme::Dark);
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_dark.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Dark);
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
     QTest::mouseMove(active, QPoint(24, 40));
     QCoreApplication::processEvents();
     saveGrab(window, QStringLiteral("tst_shell_sidebar_dark.png"));
     assertRenderedScheme(window, Qt::ColorScheme::Dark);
+    previewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    saveGrab(window, QStringLiteral("tst_shell_preview_dark.png"));
+    previewAction->setChecked(false);
+    QCoreApplication::processEvents();
 
     QCOMPARE(titleRow->palette().color(QPalette::Base),
              Theme::paletteFor(Qt::ColorScheme::Dark).color(QPalette::Base));
@@ -1109,8 +1197,7 @@ void ShellTest::closeInactiveTabKeepsStack()
     QCOMPARE(tabBar->count(), 3);
     QCOMPARE(tabBar->currentIndex(), 2);
 
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
 
     QTimer::singleShot(0, this, []() { clickBox(QMessageBox::Discard, QStringLiteral("one")); });
@@ -1165,10 +1252,8 @@ void ShellTest::ctrlWAndCtrlQ()
     for (const QKeySequence &seq : QKeySequence::keyBindings(QKeySequence::Quit)) {
         QVERIFY(quitAction->shortcuts().contains(seq));
     }
-    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarCloseTab")),
-             closeKey.toString(QKeySequence::NativeText));
-    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarQuit")),
-             quitKey.toString(QKeySequence::NativeText));
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarCloseTab")) == nullptr);
+    QVERIFY(window.findChild<QWidget *>(QStringLiteral("sidebarQuit")) == nullptr);
 
     QVERIFY(!sidebar->isVisible());
     newTabAction->trigger();
@@ -1179,13 +1264,11 @@ void ShellTest::ctrlWAndCtrlQ()
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 1);
 
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
-    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarCloseTab")),
-             closeKey.toString(QKeySequence::NativeText));
-    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarQuit")),
-             quitKey.toString(QKeySequence::NativeText));
+    const QKeySequence previewKey(Qt::CTRL | Qt::SHIFT | Qt::Key_M);
+    QCOMPARE(sidebarShortcutText(window, QStringLiteral("sidebarPreviewRow")),
+             previewKey.toString(QKeySequence::NativeText));
     newTabAction->trigger();
     QCoreApplication::processEvents();
     QCOMPARE(tabBar->count(), 2);
@@ -1427,8 +1510,7 @@ void ShellTest::mouseClickSwitchesTab()
     QTest::keyClicks(editorAt(window, 1), QStringLiteral("bravo"));
     QCOMPARE(tabBar->currentIndex(), 1);
 
-    QTest::mouseClick(menuButton, Qt::LeftButton);
-    QCoreApplication::processEvents();
+    expandSidebar(window);
     QVERIFY(sidebar->isVisible());
 
     const QRect firstTab = tabBar->tabRect(0);
@@ -1564,6 +1646,173 @@ void ShellTest::hidpiTabGlyphNotCropped()
                             .arg(tr)
                             .arg(bl)
                             .arg(br)));
+}
+
+void ShellTest::u5bSidebarAndPreview()
+{
+    MainWindow window;
+    window.resize(1200, 760);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 5000));
+
+    auto *openButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+    auto *menuButton = window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+    auto *sidebar = window.findChild<QWidget *>(QStringLiteral("sidebar"));
+    auto *preview = window.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
+    auto *splitter = window.findChild<QSplitter *>(QStringLiteral("editorSplitter"));
+    auto *timer = window.findChild<QTimer *>(QStringLiteral("previewDebounceTimer"));
+    auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
+    auto *newTabAction = window.findChild<QAction *>(QStringLiteral("newTabAction"));
+    auto *openAction = window.findChild<QAction *>(QStringLiteral("openAction"));
+    auto *saveAction = window.findChild<QAction *>(QStringLiteral("saveAction"));
+    auto *saveAsAction = window.findChild<QAction *>(QStringLiteral("saveAsAction"));
+    auto *closeTabAction = window.findChild<QAction *>(QStringLiteral("closeTabAction"));
+    auto *quitAction = window.findChild<QAction *>(QStringLiteral("quitAction"));
+    auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
+    QVERIFY(openButton != nullptr);
+    QVERIFY(menuButton != nullptr);
+    QVERIFY(closeButton != nullptr);
+    QVERIFY(sidebar != nullptr);
+    QVERIFY(preview != nullptr);
+    QVERIFY(splitter != nullptr);
+    QVERIFY(timer != nullptr);
+    QVERIFY(previewAction != nullptr);
+    QVERIFY(newTabAction != nullptr);
+    QVERIFY(openAction != nullptr);
+    QVERIFY(saveAction != nullptr);
+    QVERIFY(saveAsAction != nullptr);
+    QVERIFY(closeTabAction != nullptr);
+    QVERIFY(quitAction != nullptr);
+    QVERIFY(editor != nullptr);
+
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(openButton->isVisible());
+    QVERIFY(!menuButton->isVisible());
+    QVERIFY(!closeButton->isVisible());
+    QVERIFY(!preview->isVisible());
+    QCOMPARE(preview->openLinks(), false);
+    QCOMPARE(splitter->handleWidth(), 1);
+    QCOMPARE(timer->interval(), 120);
+    QVERIFY(timer->isSingleShot());
+    QCOMPARE(previewAction->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+
+    QVERIFY(window.actions().contains(newTabAction));
+    QVERIFY(window.actions().contains(openAction));
+    QVERIFY(window.actions().contains(saveAction));
+    QVERIFY(window.actions().contains(saveAsAction));
+    QVERIFY(window.actions().contains(closeTabAction));
+    QVERIFY(window.actions().contains(quitAction));
+    QVERIFY(window.actions().contains(previewAction));
+    newTabAction->trigger();
+    QCoreApplication::processEvents();
+    auto *tabBar = window.findChild<QTabBar *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar != nullptr);
+    QCOMPARE(tabBar->count(), 2);
+    closeTabAction->trigger();
+    QCoreApplication::processEvents();
+    QCOMPARE(tabBar->count(), 1);
+
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("file:///tmp/note.md"))));
+    QVERIFY(!window.previewAllowsUrl(QUrl(QStringLiteral("javascript:alert(1)"))));
+    QVERIFY(window.previewAllowsUrl(QUrl(QStringLiteral("http://example.com"))));
+    QVERIFY(window.previewAllowsUrl(QUrl(QStringLiteral("https://example.com"))));
+    window.openPreviewAnchor(QUrl(QStringLiteral("file:///tmp/note.md")));
+    window.openPreviewAnchor(QUrl(QStringLiteral("javascript:alert(1)")));
+
+    const QString closedHtml = preview->toHtml();
+    QTest::keyClicks(editor, QStringLiteral("# Closed"));
+    QTest::qWait(200);
+    QCoreApplication::processEvents();
+    QVERIFY(!timer->isActive());
+    QCOMPARE(preview->toHtml(), closedHtml);
+    QVERIFY(!preview->isVisible());
+
+    QTest::keySequence(&window, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    QCoreApplication::processEvents();
+    QVERIFY(previewAction->isChecked());
+    QVERIFY(preview->isVisible());
+    QCOMPARE(splitter->handleWidth(), 1);
+    QCOMPARE(editor->parentWidget()->parentWidget()->minimumWidth(), 200);
+    QCOMPARE(preview->minimumWidth(), 200);
+    const QList<int> openSizes = splitter->sizes();
+    QCOMPARE(openSizes.size(), 2);
+    QVERIFY(openSizes.at(0) >= 200);
+    QVERIFY(openSizes.at(1) >= 200);
+    QVERIFY(qAbs(openSizes.at(0) - openSizes.at(1)) <= 2);
+    QVERIFY(preview->toHtml().contains(QStringLiteral("Closed")));
+
+    editor->setPlainText(QStringLiteral("**bold** *em*"));
+    QCoreApplication::processEvents();
+    QVERIFY(timer->isActive());
+    const QString pendingHtml = preview->toHtml();
+    QVERIFY(pendingHtml.contains(QStringLiteral("Closed")));
+    QTest::qWait(50);
+    QCoreApplication::processEvents();
+    QCOMPARE(preview->toHtml(), pendingHtml);
+    QVERIFY(QTest::qWaitFor([&]() { return preview->toHtml().contains(QStringLiteral("bold")); }, 400));
+    QVERIFY(!timer->isActive());
+
+    QTest::keySequence(&window, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    QCoreApplication::processEvents();
+    QVERIFY(!previewAction->isChecked());
+    QVERIFY(!preview->isVisible());
+
+    expandSidebar(window);
+    auto *previewRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
+    QVERIFY(previewRow != nullptr);
+    QTest::mouseClick(previewRow, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(previewAction->isChecked());
+    QVERIFY(preview->isVisible());
+    collapseSidebar(window);
+    QVERIFY(preview->isVisible());
+
+    auto *highlighter = window.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
+    QVERIFY(highlighter != nullptr);
+    QVERIFY(highlighter->isEnabled());
+    editor->setPlainText(QStringLiteral("# Heading"));
+    QCoreApplication::processEvents();
+    QVERIFY(QTest::qWaitFor(
+        [&]() {
+            const QTextBlock block = editor->document()->firstBlock();
+            return block.isValid() && block.layout() != nullptr && !block.layout()->formats().isEmpty();
+        },
+        1000));
+    const QList<QTextLayout::FormatRange> ranges = editor->document()->firstBlock().layout()->formats();
+    bool heading = false;
+    for (const QTextLayout::FormatRange &range : ranges) {
+        if (range.format.fontWeight() >= QFont::DemiBold) {
+            heading = true;
+        }
+    }
+    QVERIFY2(heading, "FAIL MarkdownHighlighter did not mark # Heading as a heading");
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("huge.md"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(QByteArray(static_cast<qsizetype>(Document::fastThresholdBytes()), 'x'))
+            == Document::fastThresholdBytes());
+    file.close();
+
+    MainWindow fastWindow;
+    QString error;
+    QVERIFY2(fastWindow.loadFromPath(path, &error), qPrintable(error));
+    QVERIFY(!fastWindow.highlightingEnabled());
+    auto *fastHighlighter =
+        fastWindow.findChild<MarkdownHighlighter *>(QStringLiteral("markdownHighlighter"));
+    QVERIFY(fastHighlighter != nullptr);
+    QVERIFY(!fastHighlighter->isEnabled());
+    auto *fastPreviewAction = fastWindow.findChild<QAction *>(QStringLiteral("previewAction"));
+    auto *fastPreview = fastWindow.findChild<QTextBrowser *>(QStringLiteral("markdownPreview"));
+    QVERIFY(fastPreviewAction != nullptr);
+    QVERIFY(fastPreview != nullptr);
+    fastPreviewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    QVERIFY(!fastPreview->isHidden());
+    QVERIFY(fastPreview->toPlainText().contains(QStringLiteral("Preview unavailable for large files")));
 }
 
 QTEST_MAIN(ShellTest)

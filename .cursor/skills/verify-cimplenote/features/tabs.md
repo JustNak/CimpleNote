@@ -1,13 +1,14 @@
 # Tabs
 
-The window keeps an integrated title-bar row with a far-left Menu button, floating pill tabs, and a New note control. Menu toggles a collapsible sidebar of open notes and file actions. Each tab is a plain-text editor. Closing the last tab leaves one empty Untitled note.
+The window keeps an integrated title-bar row with a far-left sidebar toggle, floating pill tabs, and a New note control. Collapsed chrome shows `sidebarOpenButton`. Expanded chrome shows `menuButton` and `sidebarCloseButton` over the 220px sidebar. Each tab is a plain-text editor. Closing the last tab leaves one empty Untitled note.
 
 ## Sub-features
 
-- `tabs-row` shows `titleRow` above `contentRow` (`sidebar` + `editorStack`) with `menuButton` as the first child, then `tabBar` and `newTabButton`.
-- `tabs-sidebar` keeps `sidebar` hidden at startup. Clicking `menuButton` toggles it. File rows trigger `newTabAction`, `openAction`, `saveAction`, `saveAsAction`, `closeTabAction`, and `quitAction`.
-- `tabs-menu` keeps those same actions on `MainWindow` and on the DelayedPopup `QMenu` fallback: New tab, Open…, Save, Save As…, Close tab, and Quit.
+- `tabs-row` shows `titleRow` above `contentRow` (`sidebar` + `editorSurface`). Collapsed: `sidebarOpenButton`, then `tabBar` and `newTabButton`. Expanded: `menuButton` and `sidebarCloseButton`, tab strip at x = 236.
+- `tabs-sidebar` keeps `sidebar` hidden at startup. Clicking `sidebarOpenButton` expands it and hides that button. `sidebar` holds Open Notes, `sidebarTabList`, and `sidebarPreviewRow`. File actions live on `MainWindow` and the InstantPopup `QMenu` on `menuButton`.
+- `tabs-menu` keeps those same actions on `MainWindow` and on the InstantPopup `QMenu`: New tab, Open…, Save, Save As…, Close tab, and Quit.
 - `tabs-close` prompts Save | Discard | Cancel on a modified tab and never leaves the window without a tab.
+- `tabs-preview` splits `editorSurface` with `editorSplitter` (`handleWidth() == 1`) and `markdownPreview` (`QTextBrowser`, `openLinks() == false`). Shortcut `Ctrl+Shift+M`.
 
 ## How to get to it (user POV)
 
@@ -24,13 +25,13 @@ Preconditions:
 - `CIMPLENOTE_ARTIFACT_DIR` is `verify-out/<sha>/` and the directory exists.
 - No other CimpleNote process started by this run is still alive.
 
-- **Open the shell.** Run `QT_QPA_PLATFORM=offscreen ctest --preset linux-debug -R tst_shell --output-on-failure --verbose` with `CIMPLENOTE_ARTIFACT_DIR` set. The test finds `objectName` values `shell`, `titleRow`, `menuButton`, `tabBar`, `newTabButton`, `sidebar`, `sidebarTabList`, and `editor`.
+- **Open the shell.** Run `QT_QPA_PLATFORM=offscreen ctest --preset linux-debug -R tst_shell --output-on-failure --verbose` with `CIMPLENOTE_ARTIFACT_DIR` set. The test finds `objectName` values `shell`, `titleRow`, `sidebarOpenButton`, `menuButton`, `sidebarCloseButton`, `tabBar`, `newTabButton`, `sidebar`, `sidebarTabList`, `sidebarPreviewRow`, `editorSplitter`, `markdownPreview`, and `editor`.
 - **Drive tabs.** The same test clicks `newTabButton`, types into `editor`, clicks `sidebar` rows, and uses `QKeySequence::NextChild` / `PreviousChild`. It does not call setters for marker state.
-- **Read the chrome back.** Action texts are `New tab`, `Open…`, `Save`, `Save As…`, `Close tab`, and `Quit`. Window title is `<note title> - CimpleNote`. `sidebar` is hidden until `menuButton` is clicked.
-- **Proof.** The test writes `tst_shell_light.png` and `tst_shell_dark.png` with the sidebar collapsed, plus `tst_shell_sidebar_light.png` and `tst_shell_sidebar_dark.png` with it open.
+- **Read the chrome back.** Action texts are `New tab`, `Open…`, `Save`, `Save As…`, `Close tab`, and `Quit`. Window title is `<note title> - CimpleNote`. `sidebar` is hidden until `sidebarOpenButton` is clicked.
+- **Proof.** The test writes `tst_shell_light.png` and `tst_shell_dark.png` with the sidebar collapsed, `tst_shell_sidebar_light.png` and `tst_shell_sidebar_dark.png` with it open, plus `tst_shell_preview_light.png` and `tst_shell_preview_dark.png` with the split preview open.
 
 ## Gotchas
 
-- There is no `noteTitle` widget and no Open or Save tool button in `titleRow`. File actions live on `QAction`s, the sidebar, and the fallback menu.
+- There is no `noteTitle` widget and no Open or Save tool button in `titleRow`. File actions live on `QAction`s and the InstantPopup on `menuButton`.
 - `findChild("editor")` can return a hidden stacked editor. Drive the current tab through `editorStack`.
 - Close prompts are `QMessageBox::question`. Answer them with real button clicks, not `setModified`. On macOS `windowTitle()` of that box is empty; dismiss the box before asserting so a failed check cannot hang `exec()`.

@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "Theme.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>
@@ -138,7 +139,9 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
 
     const bool restoreHidden = !sidebar->isVisible();
     if (restoreHidden) {
-        QTest::mouseClick(menuButton, Qt::LeftButton);
+        auto *openButton = window.findChild<QToolButton *>(QStringLiteral("sidebarOpenButton"));
+        QVERIFY(openButton != nullptr);
+        QTest::mouseClick(openButton, Qt::LeftButton);
         QCoreApplication::processEvents();
         QVERIFY(sidebar->isVisible());
     }
@@ -196,7 +199,7 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
                                 .arg(sample.name(), rowFill.name())));
     }
 
-    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarNewTab"));
+    auto *hoverRow = window.findChild<QWidget *>(QStringLiteral("sidebarPreviewRow"));
     QVERIFY(hoverRow != nullptr);
     QTest::mouseMove(hoverRow, hoverRow->rect().center());
     QCoreApplication::processEvents();
@@ -221,7 +224,9 @@ void assertRenderedScheme(QWidget &window, Qt::ColorScheme scheme)
              qPrintable(QStringLiteral("frame left of sidebar %1 want %2")
                             .arg(leftOfSidebar.name(), frame.name())));
     if (restoreHidden) {
-        QTest::mouseClick(menuButton, Qt::LeftButton);
+        auto *closeButton = window.findChild<QToolButton *>(QStringLiteral("sidebarCloseButton"));
+        QVERIFY(closeButton != nullptr);
+        QTest::mouseClick(closeButton, Qt::LeftButton);
         QCoreApplication::processEvents();
         QVERIFY(!sidebar->isVisible());
     }
@@ -366,6 +371,14 @@ void ThemeTest::liveSwitchKeepsDocumentAndIsFast()
     QVERIFY(editor->document()->isUndoAvailable());
     QTextDocument *document = editor->document();
     QVERIFY(document != nullptr);
+
+    auto *previewAction = window.findChild<QAction *>(QStringLiteral("previewAction"));
+    QVERIFY(previewAction != nullptr);
+    previewAction->setChecked(true);
+    QCoreApplication::processEvents();
+    auto *preview = window.findChild<QWidget *>(QStringLiteral("markdownPreview"));
+    QVERIFY(preview != nullptr);
+    QVERIFY(preview->isVisible());
 
     Theme::apply(Qt::ColorScheme::Light);
     QCoreApplication::processEvents();
